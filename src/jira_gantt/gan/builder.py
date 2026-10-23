@@ -4,6 +4,8 @@ Ordine degli elementi e formati come li scrive GanttProject 3.4 (vedi `ganttproj
 - task annidati per gerarchia; `duration` in giorni lavorativi; dipendenze dentro il task predecessore;
 - `webLink` codificato come URLEncoder (spazi «+», «/» e «:» codificati);
 - festività scritte nel calendario, così GanttProject conta gli stessi giorni lavorativi;
+- colore delle barre dallo stato della issue (`gan/colors.py`: stato di Jira più il rosso); i motivi di rischio nella
+  nota del task;
 - una baseline «Creazione stream» con le date di partenza, per confrontare le versioni successive.
 """
 
@@ -15,7 +17,8 @@ from urllib.parse import quote_plus
 from lxml import etree
 
 from jira_gantt.gan import columns
-from jira_gantt.models.jira import IssueKind, JiraIssue
+from jira_gantt.gan.colors import PALETTE, bar_status, risk_note, risk_reasons
+from jira_gantt.models.jira import JiraIssue
 from jira_gantt.models.stream import StreamDefinition
 from jira_gantt.services.plan import Plan, PlanTask
 from jira_gantt.workdays import WorkCalendar
@@ -24,14 +27,6 @@ GANTTPROJECT_VERSION = "3.4.3396"
 FS_DEPENDENCY = "2"
 DEFAULT_ROLE = "Default:1"
 CREATION_BASELINE = "Creazione stream"
-
-COLORS = {
-    IssueKind.EPIC: "#7b1fa2",
-    IssueKind.STORY: "#2e7d32",
-    IssueKind.TASK: "#1565c0",
-    IssueKind.SUBTASK: "#64b5f6",
-}
-GROUP_COLOR = "#9e9e9e"
 
 # Priorità di Jira → valore persistente di GanttProject (3 lowest, 0 low, 1 normal, 2 high, 4 highest)
 PRIORITIES = {
@@ -88,10 +83,13 @@ class _Builder:
         for link in plan.report.links:
             self.successors.setdefault(link.before, []).append(link.after)
         self.by_key = plan.by_key()
+        self.issues = {t.issue.key: t.issue for t in plan.walk() if t.issue}
+        self.created = date.min  # impostata da build(): è l'«oggi» dei colori
         assignees = sorted({t.issue.assignee for t in plan.walk() if t.issue and t.issue.assignee})
         self.resources = {name: n for n, name in enumerate(assignees)}
 
     def build(self, version: int, created: date) -> etree._ElementTree:
+        self.created = created
         starts = [t.start for t in self.plan.walk() if t.start]
         first_day = min(starts, default=created)
         project = etree.Element(
@@ -208,7 +206,7 @@ class _Builder:
             "id": str(self.ids[id(task)]),
             "uid": self._uid(task),
             "name": task.name,
-            "color": COLORS[issue.kind] if issue else GROUP_COLOR,
+            "color": PALETTE[bar_status(task, self.issues, self.created, self.calendar)],
             "meeting": "false",
             "start": task.start.isoformat(),
             "duration": str(task.duration),
@@ -220,6 +218,9 @@ class _Builder:
             attrs["webLink"] = quote_plus(f"{self.jira_url}/browse/{issue.key}")
         attrs["expand"] = "true"
         element = etree.SubElement(parent, "task", attrib=attrs)
+        if reasons := risk_reasons(task, self.created, self.calendar):
+            notes = etree.SubElement(element, "notes")  # primo figlio del task, come in TaskSaver
+            notes.text = etree.CDATA(risk_note(reasons, self.created))
         if issue:
             for successor in self.successors.get(issue.key, []):
                 etree.SubElement(

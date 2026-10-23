@@ -114,3 +114,18 @@ def test_started_at_column(document: etree._ElementTree) -> None:
     assert column == "tpc8"  # in fondo: gli id delle colonne precedenti non cambiano
     values = {c.get("taskproperty-id"): c.get("value") for c in task(document, "FD-21").findall("customproperty")}
     assert values[column] == "2026-10-15"
+
+
+@pytest.mark.parametrize(
+    ("key", "color"),
+    [("FD-22", "#43A047"), ("FD-4", "#9E9E9E"), ("FD-3", "#9E9E9E"), ("FD-21", "#1E88E5")],
+)
+def test_bar_color_follows_issue_status(document: etree._ElementTree, key: str, color: str) -> None:
+    assert task(document, key).get("color") == color
+
+
+def test_at_risk_task_has_a_note_with_the_reason(document: etree._ElementTree) -> None:
+    at_risk = task(document, "FD-4")
+    assert at_risk[0].tag == "notes"  # primo figlio, come lo scrive GanttProject
+    assert (at_risk.findtext("notes") or "").startswith("A rischio (calcolato il 2026-10-22):\n- da stimare")
+    assert task(document, "FD-3").find("notes") is None

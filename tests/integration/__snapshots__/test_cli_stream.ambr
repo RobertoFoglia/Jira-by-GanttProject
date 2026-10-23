@@ -78,13 +78,13 @@
         <taskproperty id="tpc7" name="Stima Jira (gg)" type="custom" valuetype="int"/>
         <taskproperty id="tpc8" name="In corso dal" type="custom" valuetype="date"/>
       </taskproperties>
-      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Firma digitale" color="#7b1fa2" meeting="false" start="2026-10-15" duration="10" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
+      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Firma digitale" color="#1E88E5" meeting="false" start="2026-10-15" duration="10" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
         <customproperty taskproperty-id="tpc0" value="FD-1"/>
         <customproperty taskproperty-id="tpc1" value="Epic"/>
         <customproperty taskproperty-id="tpc2" value="In corso"/>
         <customproperty taskproperty-id="tpc6" value="riassunto"/>
         <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Firma del contratto" color="#2e7d32" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
+        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Firma del contratto" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
           <depend id="4" type="2" difference="0" hardness="Strong"/>
           <customproperty taskproperty-id="tpc0" value="FD-2"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
@@ -92,7 +92,7 @@
           <customproperty taskproperty-id="tpc3" value="Laura Bianchi"/>
           <customproperty taskproperty-id="tpc6" value="riassunto"/>
           <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Servizio di firma" color="#64b5f6" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
+          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Servizio di firma" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
             <customproperty taskproperty-id="tpc0" value="FD-21"/>
             <customproperty taskproperty-id="tpc1" value="Sub-task"/>
             <customproperty taskproperty-id="tpc2" value="In corso"/>
@@ -101,7 +101,7 @@
             <customproperty taskproperty-id="tpc7" value="2"/>
             <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
           </task>
-          <task id="3" uid="978e7fac58905d6180c9827fd2dfd3b7" name="Test di integrazione" color="#64b5f6" meeting="false" start="2026-10-19" duration="2" complete="100" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-22" expand="true">
+          <task id="3" uid="978e7fac58905d6180c9827fd2dfd3b7" name="Test di integrazione" color="#43A047" meeting="false" start="2026-10-19" duration="2" complete="100" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-22" expand="true">
             <customproperty taskproperty-id="tpc0" value="FD-22"/>
             <customproperty taskproperty-id="tpc1" value="Sub-task"/>
             <customproperty taskproperty-id="tpc2" value="Completato"/>
@@ -110,14 +110,16 @@
             <customproperty taskproperty-id="tpc8" value="2026-10-19"/>
           </task>
         </task>
-        <task id="4" uid="baf1cf5ea6685b44b44597692b11831e" name="Archivio dei contratti firmati" color="#2e7d32" meeting="false" start="2026-10-26" duration="3" complete="0" priority="2" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-3" expand="true">
+        <task id="4" uid="baf1cf5ea6685b44b44597692b11831e" name="Archivio dei contratti firmati" color="#9E9E9E" meeting="false" start="2026-10-26" duration="3" complete="0" priority="2" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-3" expand="true">
           <customproperty taskproperty-id="tpc0" value="FD-3"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
           <customproperty taskproperty-id="tpc2" value="Da fare"/>
           <customproperty taskproperty-id="tpc6" value="jira"/>
           <customproperty taskproperty-id="tpc7" value="3"/>
         </task>
-        <task id="5" uid="efd2d7e67c8c57c792722a4c809722a8" name="Notifiche &amp; avvisi &lt;email&gt;" color="#2e7d32" meeting="false" start="2026-10-22" duration="1" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-4" expand="true">
+        <task id="5" uid="efd2d7e67c8c57c792722a4c809722a8" name="Notifiche &amp; avvisi &lt;email&gt;" color="#9E9E9E" meeting="false" start="2026-10-22" duration="1" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-4" expand="true">
+          <notes><![CDATA[A rischio (calcolato il 2026-10-22):
+  - da stimare: su Jira non c'è una stima, la durata di 1 giorno è provvisoria]]></notes>
           <customproperty taskproperty-id="tpc0" value="FD-4"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
           <customproperty taskproperty-id="tpc2" value="Da fare"/>
