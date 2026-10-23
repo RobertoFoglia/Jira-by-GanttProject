@@ -1,7 +1,7 @@
-"""Giorni lavorativi: dal lunedì al venerdì, festività nazionali italiane escluse.
+"""Working days: Monday to Friday, Italian national holidays excluded.
 
-Convenzione di GanttProject: un task che inizia il giorno `start` e dura `n` giorni lavorativi finisce
-(fine esclusiva) il giorno lavorativo successivo all'ultimo giorno di lavoro.
+GanttProject convention: a task starting on `start` and lasting `n` working days ends (exclusive end) on the working
+day after its last working day.
 """
 
 from collections.abc import Iterator
@@ -9,49 +9,49 @@ from datetime import date, timedelta
 
 import holidays
 
-WEEKEND = frozenset({5, 6})  # sabato, domenica
+WEEKEND = frozenset({5, 6})  # Saturday, Sunday
 
 
 class WorkCalendar:
     def __init__(self) -> None:
-        self._holidays = holidays.country_holidays("IT", language="it")
+        self._holidays = holidays.country_holidays("IT", language="en_US")
 
     def is_workday(self, day: date) -> bool:
         return day.weekday() not in WEEKEND and day not in self._holidays
 
     def next_workday(self, day: date) -> date:
-        """Il giorno stesso se è lavorativo, altrimenti il primo lavorativo successivo."""
+        """The day itself if it is a working day, otherwise the next working day."""
         while not self.is_workday(day):
             day += timedelta(days=1)
         return day
 
     def previous_workday(self, day: date) -> date:
-        """Il primo giorno lavorativo strettamente precedente a `day`."""
+        """The first working day strictly before `day`."""
         day -= timedelta(days=1)
         while not self.is_workday(day):
             day -= timedelta(days=1)
         return day
 
     def add(self, start: date, workdays: int) -> date:
-        """Fine esclusiva di un task che parte da `start` (lavorativo) e dura `workdays` giorni."""
+        """Exclusive end of a task starting on `start` (a working day) and lasting `workdays` days."""
         day = self.next_workday(start)
         for _ in range(workdays):
             day = self.next_workday(day + timedelta(days=1))
         return day
 
     def subtract(self, end: date, workdays: int) -> date:
-        """Inizio di un task di `workdays` giorni con fine esclusiva `end`."""
+        """Start of a task of `workdays` days with exclusive end `end`."""
         day = end
         for _ in range(workdays):
             day = self.previous_workday(day)
         return day
 
     def count(self, start: date, end: date) -> int:
-        """Giorni lavorativi nell'intervallo [start, end)."""
+        """Working days in the interval [start, end)."""
         return sum(1 for day in _days(start, end) if self.is_workday(day))
 
     def holidays_between(self, start: date, end: date) -> list[tuple[date, str]]:
-        """Festività (non weekend) nell'intervallo [start, end], con il loro nome."""
+        """Holidays (not weekends) in the interval [start, end], with their name."""
         return [
             (day, str(self._holidays.get(day)))
             for day in _days(start, end + timedelta(days=1))

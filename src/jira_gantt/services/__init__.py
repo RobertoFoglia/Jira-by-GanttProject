@@ -1,1 +1,1 @@
-"""Il nucleo: i servizi che realizzano le funzionalità. Non importa mai gli ingressi (CLI, MCP, API)."""
+"""The core: the services implementing the features. It never imports the entry points (CLI, MCP, API)."""

@@ -1,12 +1,11 @@
-"""Costruzione della prima versione del `.gan` di uno stream, a partire dal piano.
+"""Building the first `.gan` version of a stream from the plan.
 
-Ordine degli elementi e formati come li scrive GanttProject 3.4 (vedi `ganttproject-3.4.xsd`):
-- task annidati per gerarchia; `duration` in giorni lavorativi; dipendenze dentro il task predecessore;
-- `webLink` codificato come URLEncoder (spazi «+», «/» e «:» codificati);
-- festività scritte nel calendario, così GanttProject conta gli stessi giorni lavorativi;
-- colore delle barre dallo stato della issue (`gan/colors.py`: stato di Jira più il rosso); i motivi di rischio nella
-  nota del task;
-- una baseline «Creazione stream» con le date di partenza, per confrontare le versioni successive.
+Element order and formats as GanttProject 3.4 writes them (see `ganttproject-3.4.xsd`):
+- tasks nested by hierarchy; `duration` in working days; dependencies inside the predecessor task;
+- `webLink` encoded like URLEncoder (spaces as "+", "/" and ":" encoded);
+- holidays written in the calendar, so GanttProject counts the same working days;
+- bar color from the issue status (`gan/colors.py`: Jira status plus red); risk reasons in the task note;
+- a "Stream created" baseline with the starting dates, to compare later versions against.
 """
 
 import uuid
@@ -26,11 +25,11 @@ from jira_gantt.workdays import WorkCalendar
 GANTTPROJECT_VERSION = "3.4.3396"
 FS_DEPENDENCY = "2"
 DEFAULT_ROLE = "Default:1"
-CREATION_BASELINE = "Creazione stream"
+CREATION_BASELINE = "Stream created"
 
-# Priorità di Jira → valore persistente di GanttProject (3 lowest, 0 low, 1 normal, 2 high, 4 highest)
+# Jira priority → GanttProject persistent value (3 lowest, 0 low, 1 normal, 2 high, 4 highest)
 PRIORITIES = {
-    "highest": "4", "massima": "4", "blocker": "4",
+    "highest": "4", "massima": "4", "blocker": "4",  # Italian names too, for Jira instances in Italian
     "high": "2", "alta": "2", "critical": "2", "major": "2",
     "low": "0", "bassa": "0", "minor": "0",
     "lowest": "3", "minima": "3", "trivial": "3",
@@ -84,7 +83,7 @@ class _Builder:
             self.successors.setdefault(link.before, []).append(link.after)
         self.by_key = plan.by_key()
         self.issues = {t.issue.key: t.issue for t in plan.walk() if t.issue}
-        self.created = date.min  # impostata da build(): è l'«oggi» dei colori
+        self.created = date.min  # set by build(): it is the "today" of the colors
         assignees = sorted({t.issue.assignee for t in plan.walk() if t.issue and t.issue.assignee})
         self.resources = {name: n for n, name in enumerate(assignees)}
 
@@ -101,7 +100,7 @@ class _Builder:
                 "view-date": first_day.isoformat(),
                 "view-index": "0",
                 "version": GANTTPROJECT_VERSION,
-                "locale": "it_IT",
+                "locale": "en_US",
             },
         )
         description = etree.SubElement(project, "description")
@@ -116,13 +115,13 @@ class _Builder:
         etree.SubElement(project, "roles", attrib={"roleset-name": "Default"})
         return etree.ElementTree(project)
 
-    # -- sezioni ---------------------------------------------------------------------------------------
+    # -- sections --------------------------------------------------------------------------------------
 
     def _description(self, version: int, created: date) -> str:
         lines = [
             f"Stream: {self.stream.name} ({self.stream.slug})",
-            f"Versione: v{version:03d} del {created.isoformat()}",
-            f"Perimetro: {self.stream.perimeter.describe()}",
+            f"Version: v{version:03d} of {created.isoformat()}",
+            f"Perimeter: {self.stream.perimeter.describe()}",
         ]
         if self.stream.description:
             lines.insert(1, self.stream.description)
@@ -132,17 +131,17 @@ class _Builder:
         gantt = etree.SubElement(project, "view", id="gantt-chart")
         visible = [
             (self.columns[columns.KEY], columns.KEY, 100),
-            ("tpd3", "Nome", 320),
-            ("tpd4", "Data di inizio", 100),
-            ("tpd5", "Data di fine", 100),
+            ("tpd3", "Name", 320),
+            ("tpd4", "Begin date", 100),
+            ("tpd5", "End date", 100),
             (self.columns[columns.STATUS], columns.STATUS, 110),
             (self.columns[columns.ASSIGNEE], columns.ASSIGNEE, 140),
         ]
         for order, (field_id, name, width) in enumerate(visible):
             etree.SubElement(gantt, "field", id=field_id, name=name, width=str(width), order=str(order))
         resources = etree.SubElement(project, "view", id="resource-table")
-        etree.SubElement(resources, "field", id="0", name="Nome", width="200", order="0")
-        etree.SubElement(resources, "field", id="1", name="Ruolo", width="150", order="1")
+        etree.SubElement(resources, "field", id="0", name="Name", width="200", order="0")
+        etree.SubElement(resources, "field", id="1", name="Default role", width="150", order="1")
 
     def _calendars(self, project: etree._Element, first_day: date) -> None:
         calendars = etree.SubElement(project, "calendars")
@@ -163,12 +162,12 @@ class _Builder:
             event.text = etree.CDATA(name)
 
     def _baseline(self, project: etree._Element, name: str) -> None:
-        """Baseline con lo stato attuale di tutti i task, come la salva GanttProject (HistorySaver)."""
+        """Baseline with the current state of every task, as GanttProject saves it (HistorySaver)."""
         previous = etree.SubElement(project, "previous")
         baseline = etree.SubElement(previous, "previous-tasks", attrib={"name": name})
         for task in self.plan.walk():
             if task.start is None:
-                raise ValueError(f"task senza data di inizio: {task.name}")
+                raise ValueError(f"task without a start date: {task.name}")
             etree.SubElement(
                 baseline,
                 "previous-task",
@@ -200,7 +199,7 @@ class _Builder:
 
     def _task(self, parent: etree._Element, task: PlanTask) -> None:
         if task.start is None:
-            raise ValueError(f"task senza data di inizio: {task.name}")
+            raise ValueError(f"task without a start date: {task.name}")
         issue = task.issue
         attrs = {
             "id": str(self.ids[id(task)]),
@@ -219,7 +218,7 @@ class _Builder:
         attrs["expand"] = "true"
         element = etree.SubElement(parent, "task", attrib=attrs)
         if reasons := risk_reasons(task, self.created, self.calendar):
-            notes = etree.SubElement(element, "notes")  # primo figlio del task, come in TaskSaver
+            notes = etree.SubElement(element, "notes")  # first child of the task, as in TaskSaver
             notes.text = etree.CDATA(risk_note(reasons, self.created))
         if issue:
             for successor in self.successors.get(issue.key, []):
@@ -283,6 +282,6 @@ class _Builder:
             )
 
     def _uid(self, task: PlanTask) -> str:
-        """Uid stabile: dalla URL della issue, o dallo stream e dal nome per i gruppi."""
+        """Stable uid: from the issue URL, or from the stream and the name for groups."""
         seed = f"{self.jira_url}/browse/{task.key}" if task.key else f"stream:{self.stream.slug}/{task.name}"
         return uuid.uuid5(uuid.NAMESPACE_URL, seed).hex

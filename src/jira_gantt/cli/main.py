@@ -1,4 +1,4 @@
-"""Comandi `jira-gantt`. Nessuna logica qui: si leggono gli argomenti, si chiama un servizio, si mostra l'esito."""
+"""The `jira-gantt` commands. No logic here: read the arguments, call a service, show the outcome."""
 
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -20,32 +20,32 @@ from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.streams import StreamError
 
-app = typer.Typer(help="Segue gli stream di progetto tra Jira e GanttProject.", no_args_is_help=True)
-token_app = typer.Typer(help="Token personale di Jira, custodito nel Portachiavi.", no_args_is_help=True)
-stream_app = typer.Typer(help="Stream di progetto: insiemi di epiche o ticket Jira.", no_args_is_help=True)
+app = typer.Typer(help="Follows project streams between Jira and GanttProject.", no_args_is_help=True)
+token_app = typer.Typer(help="Personal Jira token, kept in the Keychain.", no_args_is_help=True)
+stream_app = typer.Typer(help="Project streams: sets of Jira epics or tickets.", no_args_is_help=True)
 app.add_typer(token_app, name="token")
 app.add_typer(stream_app, name="stream")
 
-console = Console(soft_wrap=True)  # niente a capo forzati: i messaggi restano su una riga
+console = Console(soft_wrap=True)  # no forced line breaks: messages stay on one line
 
 
 @contextmanager
 def _errors() -> Iterator[None]:
-    """Traduce gli errori attesi in un messaggio e in un codice di uscita 1, senza traceback."""
+    """Turns expected errors into a message and exit code 1, without a traceback."""
     try:
         yield
     except (ConfigError, JiraError, StreamError, GanValidationError) as exc:
-        console.print(f"[red]Errore:[/red] {exc}")
+        console.print(f"[red]Error:[/red] {exc}")
         raise typer.Exit(1) from exc
     except ValidationError as exc:
         details = "; ".join(str(error["msg"]).removeprefix("Value error, ") for error in exc.errors())
-        console.print(f"[red]Dati non validi:[/red] {details}")
+        console.print(f"[red]Invalid data:[/red] {details}")
         raise typer.Exit(1) from exc
 
 
 @app.callback(invoke_without_command=True)
 def main(
-    version: Annotated[bool, typer.Option("--version", help="Mostra la versione ed esce.")] = False,
+    version: Annotated[bool, typer.Option("--version", help="Show the version and exit.")] = False,
 ) -> None:
     if version:
         console.print(f"jira-gantt {__version__}")
@@ -60,61 +60,61 @@ def _settings() -> Settings:
         return load_settings()
 
 
-@token_app.command("imposta")
+@token_app.command("set")
 def token_set() -> None:
-    """Chiede il token (senza mostrarlo), lo verifica su Jira e lo salva nel Portachiavi."""
+    """Asks for the token (without showing it), checks it on Jira and saves it in the Keychain."""
     settings = _settings()
-    token = typer.prompt("Token personale di Jira", hide_input=True)
+    token = typer.prompt("Personal Jira token", hide_input=True)
     with _errors(), JiraClient(settings.jira_base_url, token, timeout_s=settings.jira_timeout_s) as client:
         user = client.myself()
     save_token(settings.jira_base_url, token)
-    console.print(f"Token salvato nel Portachiavi. Utente Jira: [bold]{user.get('displayName', '?')}[/bold]")
+    console.print(f"Token saved in the Keychain. Jira user: [bold]{user.get('displayName', '?')}[/bold]")
 
 
-@token_app.command("verifica")
+@token_app.command("check")
 def token_check() -> None:
-    """Prova il token del Portachiavi su Jira e mostra l'utente, mai il token."""
+    """Tries the Keychain token on Jira and shows the user, never the token."""
     settings = _settings()
     with _errors(), open_client(settings) as client:
         user = client.myself()
-    console.print(f"Token valido. Utente Jira: [bold]{user.get('displayName', '?')}[/bold]")
+    console.print(f"Token valid. Jira user: [bold]{user.get('displayName', '?')}[/bold]")
 
 
-@token_app.command("cancella")
+@token_app.command("delete")
 def token_delete() -> None:
-    """Toglie il token dal Portachiavi."""
+    """Removes the token from the Keychain."""
     settings = _settings()
     if delete_token(settings.jira_base_url):
-        console.print("Token tolto dal Portachiavi.")
+        console.print("Token removed from the Keychain.")
     else:
-        console.print("Nessun token da togliere.")
+        console.print("No token to remove.")
 
 
 # -- stream ------------------------------------------------------------------------------------------------
 
 
-@stream_app.command("crea")
+@stream_app.command("create")
 def stream_create(
-    name: Annotated[str, typer.Argument(help="Nome dello stream, es. «Firma digitale».")],
+    name: Annotated[str, typer.Argument(help='Stream name, e.g. "Digital signature".')],
     tickets: Annotated[
         list[str] | None,
-        typer.Option("--ticket", "-t", help="Ticket Jira (ripetibile, o separati da virgola)."),
+        typer.Option("--ticket", "-t", help="Jira tickets (repeatable, or comma-separated)."),
     ] = None,
-    jql: Annotated[str | None, typer.Option("--jql", help="Query JQL che definisce il perimetro.")] = None,
-    slug: Annotated[str | None, typer.Option(help="Identificativo dello stream; di default dal nome.")] = None,
-    description: Annotated[str, typer.Option("--descrizione", help="Descrizione dello stream.")] = "",
+    jql: Annotated[str | None, typer.Option("--jql", help="JQL query defining the perimeter.")] = None,
+    slug: Annotated[str | None, typer.Option(help="Stream identifier; derived from the name by default.")] = None,
+    description: Annotated[str, typer.Option("--description", help="Stream description.")] = "",
     start_date: Annotated[
         str | None,
-        typer.Option("--data-partenza", help="AAAA-MM-GG; di default oggi.", metavar="AAAA-MM-GG"),
+        typer.Option("--start-date", help="YYYY-MM-DD; today by default.", metavar="YYYY-MM-DD"),
     ] = None,
 ) -> None:
-    """Crea uno stream da una lista di ticket o da una JQL, con la prima versione del .gan."""
+    """Creates a stream from a list of tickets or a JQL, with the first version of the .gan."""
     settings = _settings()
     keys = [key for value in tickets or [] for key in value.split(",")]
     with _errors():
         request = CreateStreamRequest(
             name=name,
-            perimeter=Perimeter(ticket=keys, jql=jql),
+            perimeter=Perimeter(tickets=keys, jql=jql),
             slug=slug,
             description=description,
             start_date=_parse_date(start_date),
@@ -122,11 +122,11 @@ def stream_create(
         with open_client(settings) as client:
             result = create_stream(request, client=client, settings=settings, now=clock.now())
     summary = result.summary
-    console.print(f"Stream [bold]{result.definition.name}[/bold] ({result.definition.slug}) creato.")
+    console.print(f"Stream [bold]{result.definition.name}[/bold] ({result.definition.slug}) created.")
     console.print(f"  {summary.version}: {result.gan}")
-    console.print(f"  issue: {summary.total} ({summary.done} chiuse), da stimare: {len(summary.to_estimate)}")
+    console.print(f"  issues: {summary.total} ({summary.done} closed), to estimate: {len(summary.to_estimate)}")
     console.print(f"  report: {result.report}")
-    console.print(f"problemi: {summary.problems}")
+    console.print(f"problems: {summary.problems}")
 
 
 def _parse_date(value: str | None) -> date | None:
@@ -135,4 +135,4 @@ def _parse_date(value: str | None) -> date | None:
     try:
         return date.fromisoformat(value)
     except ValueError as exc:
-        raise StreamError(f"data non valida: {value!r} (formato AAAA-MM-GG)") from exc
+        raise StreamError(f"invalid date: {value!r} (format YYYY-MM-DD)") from exc

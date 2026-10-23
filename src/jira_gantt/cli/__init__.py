@@ -1,4 +1,4 @@
-"""Ingresso a riga di comando (fase 1). Solo conversione di input e output: la logica sta in `services/`."""
+"""Command-line entry point (phase 1). Input and output conversion only: the logic lives in `services/`."""
 
 from jira_gantt.cli.main import app
 

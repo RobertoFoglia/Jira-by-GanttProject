@@ -1,4 +1,4 @@
-"""Il report `.diff.md` di una versione, generato da un template Jinja2 in `resources/templates/`."""
+"""The `.diff.md` report of a version, generated from a Jinja2 template in `resources/templates/`."""
 
 from collections import Counter
 from dataclasses import dataclass, field
@@ -13,7 +13,7 @@ from jira_gantt.services.streams import VersionFiles
 from jira_gantt.workdays import WorkCalendar
 
 RED = (BarStatus.BLOCKED, BarStatus.LATE)
-KIND_LABELS = {"epic": "Epiche", "story": "Storie", "task": "Task", "subtask": "Sotto-task"}
+KIND_LABELS = {"epic": "Epics", "story": "Stories", "task": "Tasks", "subtask": "Sub-tasks"}
 
 
 @dataclass(frozen=True)
@@ -32,13 +32,13 @@ class CreationSummary:
     external_links: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     status_counts: dict[str, int] = field(default_factory=dict)
-    attention: list[tuple[str, str, str]] = field(default_factory=list)  # rosse: (stato, chiave, titolo)
-    at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (chiave, titolo, motivi)
+    attention: list[tuple[str, str, str]] = field(default_factory=list)  # red: (status, key, summary)
+    at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (key, summary, reasons)
     legend: tuple[tuple[str, str, str], ...] = LEGEND
 
     @property
     def problems(self) -> int:
-        """Ciò che lo strumento non ha potuto rispettare: i link tolti per rompere un ciclo."""
+        """What the tool could not honour: the links dropped to break a cycle."""
         return len(self.dropped_links)
 
     @classmethod
@@ -91,7 +91,7 @@ _ENV = Environment(
     keep_trailing_newline=True,
     trim_blocks=True,
     lstrip_blocks=True,
-    autoescape=False,  # noqa: S701 - produce Markdown, non HTML
+    autoescape=False,  # noqa: S701 - renders Markdown, not HTML
 )
 
 

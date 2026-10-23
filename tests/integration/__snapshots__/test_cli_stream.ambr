@@ -2,22 +2,22 @@
 # name: test_create_stream_from_tickets
   '''
   <?xml version='1.0' encoding='UTF-8'?>
-  <project name="Firma digitale" company="" webLink="" view-date="2026-10-15" view-index="0" version="3.4.3396" locale="it_IT">
-    <description><![CDATA[Stream: Firma digitale (firma-digitale)
-  Contratti
-  Versione: v001 del 2026-10-22
-  Perimetro: Ticket: FD-1]]></description>
+  <project name="Digital signature" company="" webLink="" view-date="2026-10-15" view-index="0" version="3.4.3396" locale="en_US">
+    <description><![CDATA[Stream: Digital signature (digital-signature)
+  Contracts
+  Version: v001 of 2026-10-22
+  Perimeter: Tickets: FD-1]]></description>
     <view id="gantt-chart">
-      <field id="tpc0" name="ID Jira" width="100" order="0"/>
-      <field id="tpd3" name="Nome" width="320" order="1"/>
-      <field id="tpd4" name="Data di inizio" width="100" order="2"/>
-      <field id="tpd5" name="Data di fine" width="100" order="3"/>
-      <field id="tpc2" name="Stato" width="110" order="4"/>
-      <field id="tpc3" name="Assegnatario" width="140" order="5"/>
+      <field id="tpc0" name="Jira ID" width="100" order="0"/>
+      <field id="tpd3" name="Name" width="320" order="1"/>
+      <field id="tpd4" name="Begin date" width="100" order="2"/>
+      <field id="tpd5" name="End date" width="100" order="3"/>
+      <field id="tpc2" name="Status" width="110" order="4"/>
+      <field id="tpc3" name="Assignee" width="140" order="5"/>
     </view>
     <view id="resource-table">
-      <field id="0" name="Nome" width="200" order="0"/>
-      <field id="1" name="Ruolo" width="150" order="1"/>
+      <field id="0" name="Name" width="200" order="0"/>
+      <field id="1" name="Default role" width="150" order="1"/>
     </view>
     <calendars>
       <day-types>
@@ -28,33 +28,33 @@
         <overriden-day-types/>
         <days/>
       </day-types>
-      <date year="2026" month="1" date="1" type="HOLIDAY"><![CDATA[Capodanno]]></date>
-      <date year="2026" month="1" date="6" type="HOLIDAY"><![CDATA[Epifania]]></date>
-      <date year="2026" month="4" date="5" type="HOLIDAY"><![CDATA[Pasqua]]></date>
-      <date year="2026" month="4" date="6" type="HOLIDAY"><![CDATA[Lunedì dell'Angelo]]></date>
-      <date year="2026" month="4" date="25" type="HOLIDAY"><![CDATA[Anniversario della Liberazione]]></date>
-      <date year="2026" month="5" date="1" type="HOLIDAY"><![CDATA[Festa del Lavoro]]></date>
-      <date year="2026" month="6" date="2" type="HOLIDAY"><![CDATA[Festa della Repubblica]]></date>
-      <date year="2026" month="8" date="15" type="HOLIDAY"><![CDATA[Assunzione della Beata Vergine Maria]]></date>
-      <date year="2026" month="10" date="4" type="HOLIDAY"><![CDATA[Festa nazionale di San Francesco d'Assisi, patrono d'Italia]]></date>
-      <date year="2026" month="11" date="1" type="HOLIDAY"><![CDATA[Giorno dell'unità nazionale; Ognissanti]]></date>
-      <date year="2026" month="12" date="8" type="HOLIDAY"><![CDATA[Immacolata Concezione]]></date>
-      <date year="2026" month="12" date="25" type="HOLIDAY"><![CDATA[Natale]]></date>
-      <date year="2026" month="12" date="26" type="HOLIDAY"><![CDATA[Santo Stefano]]></date>
-      <date year="2027" month="1" date="1" type="HOLIDAY"><![CDATA[Capodanno]]></date>
-      <date year="2027" month="1" date="6" type="HOLIDAY"><![CDATA[Epifania]]></date>
-      <date year="2027" month="3" date="28" type="HOLIDAY"><![CDATA[Pasqua]]></date>
-      <date year="2027" month="3" date="29" type="HOLIDAY"><![CDATA[Lunedì dell'Angelo]]></date>
-      <date year="2027" month="4" date="25" type="HOLIDAY"><![CDATA[Anniversario della Liberazione]]></date>
-      <date year="2027" month="5" date="1" type="HOLIDAY"><![CDATA[Festa del Lavoro]]></date>
-      <date year="2027" month="6" date="2" type="HOLIDAY"><![CDATA[Festa della Repubblica]]></date>
-      <date year="2027" month="8" date="15" type="HOLIDAY"><![CDATA[Assunzione della Beata Vergine Maria]]></date>
-      <date year="2027" month="10" date="4" type="HOLIDAY"><![CDATA[Festa nazionale di San Francesco d'Assisi, patrono d'Italia]]></date>
-      <date year="2027" month="11" date="1" type="HOLIDAY"><![CDATA[Ognissanti]]></date>
-      <date year="2027" month="11" date="7" type="HOLIDAY"><![CDATA[Giorno dell'unità nazionale]]></date>
-      <date year="2027" month="12" date="8" type="HOLIDAY"><![CDATA[Immacolata Concezione]]></date>
-      <date year="2027" month="12" date="25" type="HOLIDAY"><![CDATA[Natale]]></date>
-      <date year="2027" month="12" date="26" type="HOLIDAY"><![CDATA[Santo Stefano]]></date>
+      <date year="2026" month="1" date="1" type="HOLIDAY"><![CDATA[New Year's Day]]></date>
+      <date year="2026" month="1" date="6" type="HOLIDAY"><![CDATA[Epiphany]]></date>
+      <date year="2026" month="4" date="5" type="HOLIDAY"><![CDATA[Easter Sunday]]></date>
+      <date year="2026" month="4" date="6" type="HOLIDAY"><![CDATA[Easter Monday]]></date>
+      <date year="2026" month="4" date="25" type="HOLIDAY"><![CDATA[Liberation Day]]></date>
+      <date year="2026" month="5" date="1" type="HOLIDAY"><![CDATA[Labor Day]]></date>
+      <date year="2026" month="6" date="2" type="HOLIDAY"><![CDATA[Republic Day]]></date>
+      <date year="2026" month="8" date="15" type="HOLIDAY"><![CDATA[Assumption Of Mary Day]]></date>
+      <date year="2026" month="10" date="4" type="HOLIDAY"><![CDATA[Saint Francis of Assisi, Patron Saint of Italy]]></date>
+      <date year="2026" month="11" date="1" type="HOLIDAY"><![CDATA[All Saints' Day; National Unity Day]]></date>
+      <date year="2026" month="12" date="8" type="HOLIDAY"><![CDATA[Immaculate Conception]]></date>
+      <date year="2026" month="12" date="25" type="HOLIDAY"><![CDATA[Christmas Day]]></date>
+      <date year="2026" month="12" date="26" type="HOLIDAY"><![CDATA[Saint Stephen's Day]]></date>
+      <date year="2027" month="1" date="1" type="HOLIDAY"><![CDATA[New Year's Day]]></date>
+      <date year="2027" month="1" date="6" type="HOLIDAY"><![CDATA[Epiphany]]></date>
+      <date year="2027" month="3" date="28" type="HOLIDAY"><![CDATA[Easter Sunday]]></date>
+      <date year="2027" month="3" date="29" type="HOLIDAY"><![CDATA[Easter Monday]]></date>
+      <date year="2027" month="4" date="25" type="HOLIDAY"><![CDATA[Liberation Day]]></date>
+      <date year="2027" month="5" date="1" type="HOLIDAY"><![CDATA[Labor Day]]></date>
+      <date year="2027" month="6" date="2" type="HOLIDAY"><![CDATA[Republic Day]]></date>
+      <date year="2027" month="8" date="15" type="HOLIDAY"><![CDATA[Assumption Of Mary Day]]></date>
+      <date year="2027" month="10" date="4" type="HOLIDAY"><![CDATA[Saint Francis of Assisi, Patron Saint of Italy]]></date>
+      <date year="2027" month="11" date="1" type="HOLIDAY"><![CDATA[All Saints' Day]]></date>
+      <date year="2027" month="11" date="7" type="HOLIDAY"><![CDATA[National Unity Day]]></date>
+      <date year="2027" month="12" date="8" type="HOLIDAY"><![CDATA[Immaculate Conception]]></date>
+      <date year="2027" month="12" date="25" type="HOLIDAY"><![CDATA[Christmas Day]]></date>
+      <date year="2027" month="12" date="26" type="HOLIDAY"><![CDATA[Saint Stephen's Day]]></date>
     </calendars>
     <tasks empty-milestones="true">
       <taskproperties>
@@ -68,62 +68,62 @@
         <taskproperty id="tpd7" name="completion" type="default" valuetype="int"/>
         <taskproperty id="tpd8" name="coordinator" type="default" valuetype="text"/>
         <taskproperty id="tpd9" name="predecessorsr" type="default" valuetype="text"/>
-        <taskproperty id="tpc0" name="ID Jira" type="custom" valuetype="text"/>
-        <taskproperty id="tpc1" name="Tipo" type="custom" valuetype="text"/>
-        <taskproperty id="tpc2" name="Stato" type="custom" valuetype="text"/>
-        <taskproperty id="tpc3" name="Assegnatario" type="custom" valuetype="text"/>
-        <taskproperty id="tpc4" name="Story point" type="custom" valuetype="double"/>
-        <taskproperty id="tpc5" name="Scadenza Jira" type="custom" valuetype="date"/>
-        <taskproperty id="tpc6" name="Fonte stima" type="custom" valuetype="text"/>
-        <taskproperty id="tpc7" name="Stima Jira (gg)" type="custom" valuetype="int"/>
-        <taskproperty id="tpc8" name="In corso dal" type="custom" valuetype="date"/>
+        <taskproperty id="tpc0" name="Jira ID" type="custom" valuetype="text"/>
+        <taskproperty id="tpc1" name="Type" type="custom" valuetype="text"/>
+        <taskproperty id="tpc2" name="Status" type="custom" valuetype="text"/>
+        <taskproperty id="tpc3" name="Assignee" type="custom" valuetype="text"/>
+        <taskproperty id="tpc4" name="Story points" type="custom" valuetype="double"/>
+        <taskproperty id="tpc5" name="Jira due date" type="custom" valuetype="date"/>
+        <taskproperty id="tpc6" name="Estimate source" type="custom" valuetype="text"/>
+        <taskproperty id="tpc7" name="Jira estimate (days)" type="custom" valuetype="int"/>
+        <taskproperty id="tpc8" name="In progress since" type="custom" valuetype="date"/>
       </taskproperties>
-      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Firma digitale" color="#1E88E5" meeting="false" start="2026-10-15" duration="10" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
+      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Digital signature" color="#1E88E5" meeting="false" start="2026-10-15" duration="10" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
         <customproperty taskproperty-id="tpc0" value="FD-1"/>
         <customproperty taskproperty-id="tpc1" value="Epic"/>
-        <customproperty taskproperty-id="tpc2" value="In corso"/>
-        <customproperty taskproperty-id="tpc6" value="riassunto"/>
+        <customproperty taskproperty-id="tpc2" value="In Progress"/>
+        <customproperty taskproperty-id="tpc6" value="summary"/>
         <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Firma del contratto" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
+        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Contract signing" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
           <depend id="4" type="2" difference="0" hardness="Strong"/>
           <customproperty taskproperty-id="tpc0" value="FD-2"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
-          <customproperty taskproperty-id="tpc2" value="In corso"/>
+          <customproperty taskproperty-id="tpc2" value="In Progress"/>
           <customproperty taskproperty-id="tpc3" value="Laura Bianchi"/>
-          <customproperty taskproperty-id="tpc6" value="riassunto"/>
+          <customproperty taskproperty-id="tpc6" value="summary"/>
           <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Servizio di firma" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
+          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Signing service" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
             <customproperty taskproperty-id="tpc0" value="FD-21"/>
             <customproperty taskproperty-id="tpc1" value="Sub-task"/>
-            <customproperty taskproperty-id="tpc2" value="In corso"/>
+            <customproperty taskproperty-id="tpc2" value="In Progress"/>
             <customproperty taskproperty-id="tpc3" value="Laura Bianchi"/>
             <customproperty taskproperty-id="tpc6" value="jira"/>
             <customproperty taskproperty-id="tpc7" value="2"/>
             <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
           </task>
-          <task id="3" uid="978e7fac58905d6180c9827fd2dfd3b7" name="Test di integrazione" color="#43A047" meeting="false" start="2026-10-19" duration="2" complete="100" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-22" expand="true">
+          <task id="3" uid="978e7fac58905d6180c9827fd2dfd3b7" name="Integration tests" color="#43A047" meeting="false" start="2026-10-19" duration="2" complete="100" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-22" expand="true">
             <customproperty taskproperty-id="tpc0" value="FD-22"/>
             <customproperty taskproperty-id="tpc1" value="Sub-task"/>
-            <customproperty taskproperty-id="tpc2" value="Completato"/>
+            <customproperty taskproperty-id="tpc2" value="Done"/>
             <customproperty taskproperty-id="tpc6" value="jira"/>
             <customproperty taskproperty-id="tpc7" value="1"/>
             <customproperty taskproperty-id="tpc8" value="2026-10-19"/>
           </task>
         </task>
-        <task id="4" uid="baf1cf5ea6685b44b44597692b11831e" name="Archivio dei contratti firmati" color="#9E9E9E" meeting="false" start="2026-10-26" duration="3" complete="0" priority="2" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-3" expand="true">
+        <task id="4" uid="baf1cf5ea6685b44b44597692b11831e" name="Signed contracts archive" color="#9E9E9E" meeting="false" start="2026-10-26" duration="3" complete="0" priority="2" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-3" expand="true">
           <customproperty taskproperty-id="tpc0" value="FD-3"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
-          <customproperty taskproperty-id="tpc2" value="Da fare"/>
+          <customproperty taskproperty-id="tpc2" value="To Do"/>
           <customproperty taskproperty-id="tpc6" value="jira"/>
           <customproperty taskproperty-id="tpc7" value="3"/>
         </task>
-        <task id="5" uid="efd2d7e67c8c57c792722a4c809722a8" name="Notifiche &amp; avvisi &lt;email&gt;" color="#9E9E9E" meeting="false" start="2026-10-22" duration="1" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-4" expand="true">
-          <notes><![CDATA[A rischio (calcolato il 2026-10-22):
-  - da stimare: su Jira non c'è una stima, la durata di 1 giorno è provvisoria]]></notes>
+        <task id="5" uid="efd2d7e67c8c57c792722a4c809722a8" name="Notifications &amp; alerts &lt;email&gt;" color="#9E9E9E" meeting="false" start="2026-10-22" duration="1" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-4" expand="true">
+          <notes><![CDATA[At risk (computed on 2026-10-22):
+  - to estimate: there is no estimate on Jira, the 1-day duration is provisional]]></notes>
           <customproperty taskproperty-id="tpc0" value="FD-4"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
-          <customproperty taskproperty-id="tpc2" value="Da fare"/>
-          <customproperty taskproperty-id="tpc6" value="da stimare"/>
+          <customproperty taskproperty-id="tpc2" value="To Do"/>
+          <customproperty taskproperty-id="tpc6" value="to estimate"/>
         </task>
       </task>
     </tasks>
@@ -135,7 +135,7 @@
     </allocations>
     <vacations/>
     <previous>
-      <previous-tasks name="Creazione stream">
+      <previous-tasks name="Stream created">
         <previous-task id="0" start="2026-10-15" duration="10" meeting="false" super="true"/>
         <previous-task id="1" start="2026-10-15" duration="7" meeting="false" super="true"/>
         <previous-task id="2" start="2026-10-15" duration="7" meeting="false" super="false"/>

@@ -1,7 +1,7 @@
-"""Il token personale di Jira (PAT), custodito solo nel Portachiavi tramite `keyring`.
+"""The personal Jira token (PAT), kept only in the Keychain through `keyring`.
 
-Servizio `jira-gantt`, utente = URL di Jira. Il valore non si stampa, non si registra nei log
-e non passa mai dalla riga di comando.
+Service `jira-gantt`, username = Jira URL. The value is never printed, never logged
+and never passed on the command line.
 """
 
 import keyring
@@ -24,7 +24,7 @@ def load_token(jira_url: str) -> str:
 
 
 def delete_token(jira_url: str) -> bool:
-    """Toglie il token dal Portachiavi. False se non c'era."""
+    """Removes the token from the Keychain. False if it was not there."""
     try:
         keyring.delete_password(SERVICE, jira_url)
     except keyring.errors.PasswordDeleteError:

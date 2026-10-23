@@ -1,14 +1,15 @@
-"""Dalle issue di Jira al piano del Gantt: gerarchia, durate e date.
+"""From Jira issues to the Gantt plan: hierarchy, durations and dates.
 
-Regole (vedi CLAUDE.md, «Decisioni prese»):
-- gerarchia: epica → storia/task → sotto-task; se ci sono epiche, le issue senza epica vanno nel gruppo «Senza epica»;
-- durata delle foglie aperte: stima rimanente, poi originale; senza stima 1 giorno provvisorio, «da stimare»;
-- foglie chiuse: finiscono alla data di risoluzione; iniziano al primo passaggio a «In corso», oppure la durata viene
-  dal tempo registrato, poi dalla stima originale, poi 1;
-- foglie in corso: iniziano al primo passaggio a «In corso» e finiscono alla partenza più la stima rimanente;
-- foglie da fare (e in corso senza storico): partono dalla data di partenza o dopo i loro predecessori
-  (link «blocks», fine-inizio);
-- i task riassuntivi coprono i figli.
+Rules (see CLAUDE.md, "Decisions"):
+- hierarchy: epic → story/task → sub-task; when there are epics, issues without an epic go into the "No epic" group;
+- duration of open leaves: remaining estimate, then original; without an estimate 1 provisional day, "to estimate";
+- closed leaves: end on the resolution date; start at the first transition to "In Progress", otherwise the duration
+  comes from the logged time, then the original estimate, then 1;
+- in-progress leaves: start at the first transition to "In Progress" and end at the start date plus the remaining
+  estimate;
+- to-do leaves (and in-progress ones without history): start on the start date or after their predecessors
+  ("blocks" links, finish-to-start);
+- summary tasks span their children.
 """
 
 import math
@@ -16,17 +17,20 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from graphlib import CycleError, TopologicalSorter
+from typing import ClassVar
 
 from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
 from jira_gantt.workdays import WorkCalendar
 
-NO_EPIC_GROUP = "Senza epica"
+NO_EPIC_GROUP = "No epic"
 
 
 class EstimateSource:
     JIRA = "jira"
-    TO_ESTIMATE = "da stimare"
-    SUMMARY = "riassunto"
+    TO_ESTIMATE = "to estimate"
+    SUMMARY = "summary"
+    # values written before the English translation, to recognise when reading older .gan files
+    OLD_NAMES: ClassVar[dict[str, str]] = {"da stimare": TO_ESTIMATE, "riassunto": SUMMARY}
 
 
 @dataclass
@@ -61,7 +65,7 @@ class PlanTask:
 
 @dataclass(frozen=True)
 class Link:
-    """Dipendenza fine-inizio: `before` blocca `after`."""
+    """Finish-to-start dependency: `before` blocks `after`."""
 
     before: str
     after: str
@@ -137,7 +141,7 @@ def _collect_links(plan: Plan, issues: dict[str, JiraIssue]) -> None:
 
 
 def _leaf_duration(issue: JiraIssue, hours_per_day: int) -> tuple[int, str, int | None]:
-    """(giorni, fonte, stima Jira in giorni)."""
+    """(days, source, Jira estimate in days)."""
     if issue.is_done:
         seconds = issue.time_spent_s or issue.original_estimate_s
     else:
@@ -154,7 +158,7 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
     by_key = plan.by_key()
     leaves = [leaf for root in plan.roots for leaf in root.leaves()]
     for leaf in leaves:
-        if leaf.issue is None:  # gruppo vuoto: non capita, ma resta valido
+        if leaf.issue is None:  # empty group: does not happen, but stays valid
             leaf.duration, leaf.estimate_source = 1, EstimateSource.TO_ESTIMATE
             continue
         leaf.duration, leaf.estimate_source, leaf.jira_estimate_days = _leaf_duration(leaf.issue, hours_per_day)
@@ -180,12 +184,13 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
 
 
 def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
-    """Le foglie già iniziate o chiuse stanno dove dice Jira: le dipendenze non le spostano.
+    """Leaves already started or closed stay where Jira puts them: dependencies do not move them.
 
-    - chiusa: finisce il giorno della risoluzione; inizia al passaggio a «In corso» se c'è, altrimenti la durata
-      viene dal tempo registrato;
-    - in corso, con passaggio a «In corso» noto: inizia quel giorno e dura fino alla partenza più la stima rimanente.
-    Le foglie da fare restano senza data: le piazza l'ordine topologico.
+    - closed: ends on the resolution day; starts at the transition to "In Progress" if known, otherwise the duration
+      comes from the logged time;
+    - in progress, with a known transition to "In Progress": starts that day and lasts until the start date plus the
+      remaining estimate.
+    To-do leaves stay without a date: the topological order places them.
     """
     started = calendar.next_workday(issue.started_at) if issue.started_at else None
     if issue.is_done:
@@ -202,7 +207,7 @@ def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calenda
 
 
 def _leaf_predecessors(plan: Plan, by_key: dict[str, PlanTask]) -> dict[int, list[PlanTask]]:
-    """Le dipendenze fra issue, espanse sulle foglie: se A blocca B, ogni foglia di A precede ogni foglia di B."""
+    """Dependencies between issues, expanded to leaves: if A blocks B, every leaf of A precedes every leaf of B."""
     predecessors: dict[int, list[PlanTask]] = {}
     for link in plan.report.links:
         before_leaves = list(by_key[link.before].leaves())
@@ -215,7 +220,7 @@ def _leaf_predecessors(plan: Plan, by_key: dict[str, PlanTask]) -> dict[int, lis
 
 
 def _topological(leaves: list[PlanTask], predecessors: dict[int, list[PlanTask]], plan: Plan) -> list[PlanTask]:
-    """Ordine topologico delle foglie. Un ciclo si rompe togliendo un link, che finisce nel report."""
+    """Topological order of the leaves. A cycle is broken by dropping a link, which goes into the report."""
     by_id = {id(leaf): leaf for leaf in leaves}
     while True:
         graph = {id(leaf): {id(p) for p in predecessors.get(id(leaf), [])} for leaf in leaves}
@@ -227,7 +232,7 @@ def _topological(leaves: list[PlanTask], predecessors: dict[int, list[PlanTask]]
 
 
 def _drop_link_between(first: PlanTask, second: PlanTask, plan: Plan, predecessors: dict[int, list[PlanTask]]) -> None:
-    """Toglie il link che produce l'arco `first` → `second` (first precede second nel ciclo)."""
+    """Drops the link producing the edge `first` → `second` (first precedes second in the cycle)."""
     by_key = plan.by_key()
     for link in plan.report.links:
         before = {id(leaf) for leaf in by_key[link.before].leaves()}
@@ -238,7 +243,7 @@ def _drop_link_between(first: PlanTask, second: PlanTask, plan: Plan, predecesso
             predecessors.clear()
             predecessors.update(_leaf_predecessors(plan, by_key))
             return
-    raise RuntimeError("ciclo di dipendenze senza un link da togliere")  # pragma: no cover
+    raise RuntimeError("dependency cycle without a link to drop")  # pragma: no cover
 
 
 def _summarize(task: PlanTask, calendar: WorkCalendar) -> None:

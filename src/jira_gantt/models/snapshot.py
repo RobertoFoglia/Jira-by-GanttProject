@@ -1,6 +1,6 @@
-"""La fotografia di Jira usata per una versione del `.gan` (`<slug>-vNNN-AAAA-MM-GG.export.json`).
+"""The Jira snapshot used for one version of the `.gan` (`<slug>-vNNN-YYYY-MM-DD.export.json`).
 
-Non contiene mai il token. Serve all'import per sapere che cosa è cambiato nel `.gan` rispetto a Jira.
+It never contains the token. The import uses it to find out what changed in the `.gan` compared to Jira.
 """
 
 from datetime import datetime

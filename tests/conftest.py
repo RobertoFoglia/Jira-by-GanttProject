@@ -1,4 +1,4 @@
-"""Fixture comuni: Portachiavi in memoria e un finto Jira Data Center (respx), senza rete né segreti reali."""
+"""Shared fixtures: in-memory Keychain and a fake Jira Data Center (respx), with no network and no real secrets."""
 
 import json
 import re
@@ -20,16 +20,16 @@ from jira_gantt.jira.mapping import FieldIds, first_start_date, in_progress_stat
 from jira_gantt.models.jira import JiraIssue
 
 JIRA_URL = "http://jira.test:8080"
-TOKEN = "segreto-di-prova-123"
+TOKEN = "test-secret-123"
 EPIC_LINK = "customfield_10100"
 STORY_POINTS = "customfield_10002"
-NOW = datetime(2026, 10, 22, 10, 30, tzinfo=ROME)  # giovedì
+NOW = datetime(2026, 10, 22, 10, 30, tzinfo=ROME)  # Thursday
 STATUS_IDS = {"new": "1", "indeterminate": "3", "done": "6"}
 STATUSES = [
-    {"id": "1", "name": "Da fare", "statusCategory": {"key": "new"}},
-    {"id": "3", "name": "In corso", "statusCategory": {"key": "indeterminate"}},
-    {"id": "10001", "name": "In revisione", "statusCategory": {"key": "indeterminate"}},
-    {"id": "6", "name": "Completato", "statusCategory": {"key": "done"}},
+    {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
+    {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
+    {"id": "10001", "name": "In Review", "statusCategory": {"key": "indeterminate"}},
+    {"id": "6", "name": "Done", "statusCategory": {"key": "done"}},
 ]
 
 
@@ -48,7 +48,7 @@ class MemoryKeyring(KeyringBackend):
 
     def delete_password(self, service: str, username: str) -> None:
         if (service, username) not in self.store:
-            raise keyring.errors.PasswordDeleteError("assente")
+            raise keyring.errors.PasswordDeleteError("missing")
         del self.store[(service, username)]
 
 
@@ -65,7 +65,7 @@ def memory_keyring() -> Iterator[MemoryKeyring]:
 def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
     monkeypatch.setenv("JIRA_GANTT_JIRA_URL", JIRA_URL)
     monkeypatch.setenv("JIRA_GANTT_STREAMS_DIR", str(tmp_path / "streams"))
-    monkeypatch.chdir(tmp_path)  # nessun .env del progetto
+    monkeypatch.chdir(tmp_path)  # no project .env
     return Settings()
 
 
@@ -88,18 +88,17 @@ def raw_issue(
     story_points: float | None = None,
     started: str | None = None,
 ) -> dict[str, Any]:
-    """Una issue come la restituisce /rest/api/2/search di Jira Data Center.
+    """An issue as /rest/api/2/search of Jira Data Center returns it.
 
-    `started` aggiunge allo storico il passaggio a «In corso» in quella data (AAAA-MM-GG).
+    `started` adds to the history the transition to "In Progress" on that date (YYYY-MM-DD).
     """
     hours = 3600
     fields: dict[str, Any] = {
-        "summary": summary or f"Titolo {key}",
+        "summary": summary or f"Summary {key}",
         "issuetype": {"name": type_name, "subtask": type_name == "Sub-task"},
         "status": {
             "id": STATUS_IDS.get(category, "1"),
-            "name": status
-            or {"new": "Da fare", "indeterminate": "In corso", "done": "Completato"}.get(category, category),
+            "name": status or {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}.get(category, category),
             "statusCategory": {"key": category},
         },
         "priority": {"name": priority},
@@ -134,7 +133,7 @@ def raw_issue(
 
 @dataclass
 class FakeJira:
-    """Risponde alle JQL che il progetto genera; le altre JQL vanno registrate in `queries`."""
+    """Answers the JQL the project generates; any other JQL must be registered in `queries`."""
 
     issues: list[dict[str, Any]] = field(default_factory=list)
     queries: dict[str, list[str]] = field(default_factory=dict)
@@ -161,7 +160,7 @@ class FakeJira:
         if match := re.fullmatch(r"parent in \((.*)\) ORDER BY Rank ASC", jql):
             wanted = _keys(match[1])
             return [issue for issue in self.issues if (issue["fields"].get("parent") or {}).get("key") in wanted]
-        raise AssertionError(f"JQL non prevista dal finto Jira: {jql}")
+        raise AssertionError(f"JQL not expected by the fake Jira: {jql}")
 
 
 def _keys(text: str) -> set[str]:
@@ -199,12 +198,12 @@ def fake_jira() -> Iterator[FakeJira]:
             if not authorized(request):
                 return httpx.Response(401)
             body = json.loads(request.content)
-            if not isinstance(body.get("validateQuery", True), bool):  # come Data Center: nella POST solo booleano
+            if not isinstance(body.get("validateQuery", True), bool):  # like Data Center: only a boolean in the POST
                 return httpx.Response(400, json={"errorMessages": ["Can not construct instance of java.lang.Boolean"]})
             found = jira.run(body["jql"])
             if "changelog" in body.get("expand", []):
                 jira.changelog_searches.append(body["jql"])
-            else:  # come Jira: lo storico solo se richiesto
+            else:  # like Jira: the history only when requested
                 found = [{k: v for k, v in issue.items() if k != "changelog"} for issue in found]
             start, size = body["startAt"], body["maxResults"]
             return httpx.Response(200, json={"total": len(found), "issues": found[start : start + size]})
@@ -223,14 +222,14 @@ def with_token(memory_keyring: MemoryKeyring) -> None:
 
 @pytest.fixture
 def stream_example(fake_jira: FakeJira) -> FakeJira:
-    """Uno stream tipico: un'epica con tre storie, sotto-task in corso e chiusi, una dipendenza, una storia senza
-    stima."""
+    """A typical stream: an epic with three stories, in-progress and closed sub-tasks, a dependency, a story without
+    an estimate."""
     fake_jira.add(
-        raw_issue("FD-1", "Epic", "Firma digitale", category="indeterminate", started="2026-10-15"),
+        raw_issue("FD-1", "Epic", "Digital signature", category="indeterminate", started="2026-10-15"),
         raw_issue(
             "FD-2",
             "Story",
-            "Firma del contratto",
+            "Contract signing",
             epic="FD-1",
             blocks=["FD-3"],
             assignee="Laura Bianchi",
@@ -240,7 +239,7 @@ def stream_example(fake_jira: FakeJira) -> FakeJira:
         raw_issue(
             "FD-21",
             "Sub-task",
-            "Servizio di firma",
+            "Signing service",
             parent="FD-2",
             remaining_h=16,
             assignee="Laura Bianchi",
@@ -250,21 +249,21 @@ def stream_example(fake_jira: FakeJira) -> FakeJira:
         raw_issue(
             "FD-22",
             "Sub-task",
-            "Test di integrazione",
+            "Integration tests",
             parent="FD-2",
             category="done",
             spent_h=8,
             started="2026-10-19",
             resolved="2026-10-20",
         ),
-        raw_issue("FD-3", "Story", "Archivio dei contratti firmati", epic="FD-1", original_h=24, priority="High"),
-        raw_issue("FD-4", "Story", "Notifiche & avvisi <email>", epic="FD-1"),
+        raw_issue("FD-3", "Story", "Signed contracts archive", epic="FD-1", original_h=24, priority="High"),
+        raw_issue("FD-4", "Story", "Notifications & alerts <email>", epic="FD-1"),
     )
     return fake_jira
 
 
 def mapped_issues(jira: FakeJira) -> dict[str, JiraIssue]:
-    """Le issue del finto Jira come dopo la raccolta: mappate, con la data di passaggio a «In corso»."""
+    """The fake Jira issues as after collection: mapped, with the date of the transition to "In Progress"."""
     ids = FieldIds(story_points=STORY_POINTS, epic_link=EPIC_LINK)
     in_progress = in_progress_status_ids(STATUSES)
     issues = {}

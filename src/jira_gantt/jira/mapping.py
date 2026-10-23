@@ -1,4 +1,4 @@
-"""Dalle risposte REST di Jira ai modelli del dominio, con i soli campi che servono al `.gan`."""
+"""From Jira REST responses to the domain models, keeping only the fields the `.gan` needs."""
 
 from dataclasses import dataclass
 from datetime import date
@@ -22,14 +22,14 @@ BASE_FIELDS = [
     "timespent",
 ]
 
-_EPIC_TYPES = {"epic", "epica"}
+_EPIC_TYPES = {"epic", "epica"}  # Jira instances in Italian name the types "Epica" and "Storia"
 _STORY_TYPES = {"story", "storia", "user story"}
 _EPIC_LINK_SCHEMA = "com.pyxis.greenhopper.jira:gh-epic-link"
 
 
 @dataclass(frozen=True)
 class FieldIds:
-    """Id dei campi personalizzati di questa istanza di Jira."""
+    """Ids of the custom fields of this Jira instance."""
 
     story_points: str | None
     epic_link: str | None
@@ -113,7 +113,7 @@ def _blocking_links(links: list[dict[str, Any]]) -> tuple[list[str], list[str]]:
 
 
 def _epic_key(fields: dict[str, Any], kind: IssueKind, ids: FieldIds) -> str | None:
-    """L'epica di una storia o di un task: dal campo «Epic Link» (Data Center) o dal parent epica (Cloud)."""
+    """The epic of a story or task: from the "Epic Link" field (Data Center) or from an epic parent (Cloud)."""
     if kind in (IssueKind.EPIC, IssueKind.SUBTASK):
         return None
     if ids.epic_link and fields.get(ids.epic_link):
@@ -125,7 +125,7 @@ def _epic_key(fields: dict[str, Any], kind: IssueKind, ids: FieldIds) -> str | N
 
 
 def in_progress_status_ids(statuses: list[dict[str, Any]]) -> frozenset[str]:
-    """Gli id degli stati di categoria «In corso» (indeterminate): conta la categoria, non il nome."""
+    """Ids of the statuses in the "In Progress" category (indeterminate): the category counts, not the name."""
     return frozenset(
         str(status["id"])
         for status in statuses
@@ -134,7 +134,7 @@ def in_progress_status_ids(statuses: list[dict[str, Any]]) -> frozenset[str]:
 
 
 def first_start_date(raw: dict[str, Any], in_progress_ids: frozenset[str]) -> date | None:
-    """Data del primo passaggio a uno stato «In corso», dallo storico (`expand=changelog`)."""
+    """Date of the first transition to an "In Progress" status, from the history (`expand=changelog`)."""
     histories = (raw.get("changelog") or {}).get("histories") or []
     for history in sorted(histories, key=lambda h: str(h.get("created", ""))):
         for item in history.get("items") or []:

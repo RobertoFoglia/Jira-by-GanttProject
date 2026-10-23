@@ -1,8 +1,8 @@
-"""Client REST v2 di Jira Data Center, limitato agli endpoint ammessi dal progetto.
+"""Jira Data Center REST v2 client, limited to the endpoints the project allows.
 
-Letture: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (ricerca JQL, anche con lo storico degli
-stati). La scrittura di scadenze e stime per l'import
-arriverà con la sua funzionalità. Ogni altra chiamata è rifiutata qui, prima di raggiungere Jira.
+Reads: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (JQL search, optionally with the status history).
+Writing due dates and estimates for the import will come with that feature. Any other call is rejected here, before it
+reaches Jira.
 """
 
 from types import TracebackType
@@ -60,7 +60,7 @@ class JiraClient:
     def close(self) -> None:
         self._http.close()
 
-    # -- letture ---------------------------------------------------------------------------------------
+    # -- reads -----------------------------------------------------------------------------------------
 
     def myself(self) -> dict[str, Any]:
         result: dict[str, Any] = self._request("GET", f"{API}/myself")
@@ -71,19 +71,19 @@ class JiraClient:
         return result
 
     def statuses(self) -> list[dict[str, Any]]:
-        """Gli stati dell'istanza, con la loro categoria (Da fare, In corso, Completato)."""
+        """The statuses of the instance, with their category (To Do, In Progress, Done)."""
         result: list[dict[str, Any]] = self._request("GET", f"{API}/status")
         return result
 
     def search(
         self, jql: str, fields: list[str], *, lenient: bool = False, changelog: bool = False
     ) -> list[dict[str, Any]]:
-        """Tutte le issue di una JQL, a pagine di `page_size`.
+        """All the issues of a JQL, in pages of `page_size`.
 
-        Con `lenient=True` (validateQuery `false`) le chiavi inesistenti o non visibili non fanno fallire la ricerca:
-        semplicemente non compaiono nei risultati. Nel corpo della POST, Jira Data Center accetta solo un booleano
-        (non «warn», che vale solo in GET o sulle versioni recenti).
-        Con `changelog=True` arriva anche lo storico delle modifiche, da cui si legge solo il passaggio di stato.
+        With `lenient=True` (validateQuery `false`) unknown or hidden keys do not make the search fail: they are simply
+        missing from the results. In the POST body Jira Data Center accepts only a boolean (not "warn", which works
+        only with GET or on recent versions).
+        With `changelog=True` the change history comes too; only the status transitions are read from it.
         """
         issues: list[dict[str, Any]] = []
         start = 0
@@ -100,11 +100,11 @@ class JiraClient:
             if not batch or start >= int(page.get("total", 0)):
                 return issues
 
-    # -- trasporto -------------------------------------------------------------------------------------
+    # -- transport -------------------------------------------------------------------------------------
 
     def _request(self, method: str, path: str, json: dict[str, Any] | None = None) -> Any:
         if (method, path) not in _ALLOWED:
-            raise JiraRequestError(f"chiamata non ammessa dal progetto: {method} {path}")
+            raise JiraRequestError(f"call not allowed by the project: {method} {path}")
         try:
             response = self._http.request(method, path, json=json)
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
@@ -120,7 +120,7 @@ def _error_message(response: httpx.Response) -> str:
     try:
         body = response.json()
     except ValueError:
-        return f"Jira ha risposto {response.status_code}"
+        return f"Jira answered {response.status_code}"
     messages = list(body.get("errorMessages", [])) + [f"{k}: {v}" for k, v in body.get("errors", {}).items()]
-    detail = "; ".join(messages) or "nessun dettaglio"
-    return f"Jira ha risposto {response.status_code}: {detail}"
+    detail = "; ".join(messages) or "no details"
+    return f"Jira answered {response.status_code}: {detail}"

@@ -1,7 +1,7 @@
-"""Funzionalità 1: creazione di uno stream da Jira, con la sua prima versione del `.gan` (v001).
+"""Feature 1: creating a stream from Jira, with its first `.gan` version (v001).
 
-Tutto si prepara in memoria (lettura di Jira, piano, `.gan` convalidato, fotografia, report); solo alla fine si
-scrivono i file, e solo file nuovi.
+Everything is prepared in memory (Jira read, plan, validated `.gan`, snapshot, report); the files are written only at
+the end, and only new files.
 """
 
 from dataclasses import dataclass
@@ -44,18 +44,18 @@ def create_stream(
     store = StreamStore(settings.streams_dir)
     definition = StreamDefinition(
         slug=request.slug or slugify(request.name),
-        nome=request.name,
-        descrizione=request.description,
-        perimetro=request.perimeter,
-        data_partenza=request.start_date,
-        creato_il=now,
+        name=request.name,
+        description=request.description,
+        perimeter=request.perimeter,
+        start_date=request.start_date,
+        created_at=now,
     )
     if store.exists(definition.slug):
-        raise StreamError(f"lo stream «{definition.slug}» esiste già: per una nuova versione usare `aggiorna`")
+        raise StreamError(f"stream '{definition.slug}' already exists: use `update` for a new version")
 
     fetched = fetch_stream_issues(client, definition.perimeter)
     if not fetched.issues:
-        raise StreamError("il perimetro non contiene issue su Jira: nessuno stream creato")
+        raise StreamError("the perimeter contains no Jira issues: no stream created")
 
     calendar = WorkCalendar()
     start = request.start_date or now.date()

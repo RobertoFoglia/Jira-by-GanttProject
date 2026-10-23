@@ -12,7 +12,7 @@ def test_resolve_field_ids_by_schema_and_name() -> None:
         [
             {
                 "id": "customfield_1",
-                "name": "Collegamento epica",
+                "name": "Collegamento epica",  # field names depend on the Jira language: the schema decides
                 "schema": {"custom": "com.pyxis.greenhopper.jira:gh-epic-link"},
             },
             {"id": "customfield_2", "name": "Story Points"},
@@ -45,10 +45,10 @@ def test_subtask_parent_and_done_resolution() -> None:
     assert issue.resolution_date == date(2026, 10, 20)
 
 
-def test_italian_type_names_and_unknown_category() -> None:
+def test_italian_type_names_and_unknown_category() -> None:  # Jira data can be in any language
     epic = to_issue(raw_issue("FD-1", "Epica"), IDS)
     story = to_issue(raw_issue("FD-2", "Storia"), IDS)
-    task = to_issue(raw_issue("FD-3", "Attività", category="strana"), IDS)
+    task = to_issue(raw_issue("FD-3", "Attività", category="weird"), IDS)
     assert (epic.kind, story.kind, task.kind) == (IssueKind.EPIC, IssueKind.STORY, IssueKind.TASK)
     assert task.status_category is StatusCategory.NEW
 
@@ -68,7 +68,7 @@ def test_first_start_date_uses_status_category_and_first_transition() -> None:
     from tests.conftest import STATUSES
 
     in_progress = in_progress_status_ids(STATUSES)
-    assert in_progress == frozenset({"3", "10001"})  # anche «In revisione»: conta la categoria
+    assert in_progress == frozenset({"3", "10001"})  # "In Review" too: the category counts
     raw = {
         "key": "FD-9",
         "changelog": {

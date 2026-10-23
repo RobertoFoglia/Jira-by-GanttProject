@@ -1,9 +1,9 @@
-"""Raccolta da Jira delle issue di uno stream.
+"""Collecting the issues of a stream from Jira.
 
-- Lista di ticket: ogni ticket con tutto ciò che sta sotto (epica → storie e task → sotto-task).
-- JQL: i risultati e i loro sotto-task.
-In entrambi i casi si aggiungono gli antenati mancanti (storia di un sotto-task, epica di una storia), così la
-gerarchia nel Gantt è completa.
+- List of tickets: every ticket with everything below it (epic → stories and tasks → sub-tasks).
+- JQL: the results and their sub-tasks.
+In both cases the missing ancestors are added (story of a sub-task, epic of a story), so the hierarchy in the Gantt is
+complete.
 """
 
 from collections.abc import Iterable, Iterator
@@ -44,18 +44,18 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter) -> FetchResult
         seeds = collector.add_by_template(JQL_BY_KEY, perimeter.tickets)
         missing = [key for key in perimeter.tickets if key not in collector.issues]
         if missing:
-            raise JiraRequestError(f"ticket non trovati su Jira (o non visibili col token): {', '.join(missing)}")
+            raise JiraRequestError(f"tickets not found on Jira (or not visible with this token): {', '.join(missing)}")
         collector.add_epic_children([k for k in seeds if collector.issues[k].kind is IssueKind.EPIC])
         containers = [k for k, issue in collector.issues.items() if issue.kind in _CONTAINERS]
     else:
-        seeds = collector.add_jql(perimeter.jql or "")  # Perimeter garantisce una JQL se non ci sono ticket
+        seeds = collector.add_jql(perimeter.jql or "")  # Perimeter guarantees a JQL when there are no tickets
         containers = [k for k in seeds if collector.issues[k].kind in _CONTAINERS]
     collector.add_by_template(JQL_CHILDREN_BY_PARENT, containers)
 
     collector.add_ancestors()
     collector.add_start_dates(in_progress_status_ids(client.statuses()))
     if ids.epic_link is None:
-        collector.warnings.append("campo «Epic Link» non trovato: la gerarchia epica → storie usa il campo parent")
+        collector.warnings.append('"Epic Link" field not found: the epic → story hierarchy uses the parent field')
     return FetchResult(collector.issues, seeds, ids, collector.warnings)
 
 
@@ -76,7 +76,7 @@ class _Collector:
         return keys
 
     def add_by_template(self, template: str, keys: Iterable[str]) -> list[str]:
-        """Cerca a lotti; per chiave in modalità tollerante, così una chiave invisibile non blocca le altre."""
+        """Searches in batches; by key in lenient mode, so a hidden key does not block the others."""
         lenient = template == JQL_BY_KEY
         found: list[str] = []
         for batch in _batches(list(dict.fromkeys(keys)), BATCH):
@@ -88,7 +88,7 @@ class _Collector:
         self.add_by_template(template, epics)
 
     def add_start_dates(self, in_progress_ids: frozenset[str]) -> None:
-        """Data del primo passaggio a «In corso», solo per le issue già iniziate o chiuse."""
+        """Date of the first transition to "In Progress", only for issues already started or closed."""
         started = [k for k, issue in self.issues.items() if issue.status_category is not StatusCategory.NEW]
         for batch in _batches(started, BATCH):
             jql = JQL_BY_KEY.format(keys=", ".join(batch))
@@ -101,8 +101,8 @@ class _Collector:
         while wanted := self._missing_ancestors():
             self.add_by_template(JQL_BY_KEY, sorted(wanted))
             unresolved = wanted - self.issues.keys()
-            if unresolved:  # cancellati, o non visibili con questo token
-                self.warnings.append(f"antenati non leggibili su Jira: {', '.join(sorted(unresolved))}")
+            if unresolved:  # deleted, or not visible with this token
+                self.warnings.append(f"ancestors not readable on Jira: {', '.join(sorted(unresolved))}")
                 self._detach(unresolved)
 
     def _missing_ancestors(self) -> set[str]:

@@ -1,27 +1,26 @@
-"""Errori dell'accesso a Jira. I messaggi non contengono mai il token."""
+"""Jira access errors. Messages never contain the token."""
 
 
 class JiraError(Exception):
-    """Errore generico dell'accesso a Jira."""
+    """Generic Jira access error."""
 
 
 class TokenMissingError(JiraError):
     def __init__(self) -> None:
-        super().__init__("Nessun token Jira nel Portachiavi: eseguire `jira-gantt token imposta`.")
+        super().__init__("No Jira token in the Keychain: run `jira-gantt token set`.")
 
 
 class TokenRejectedError(JiraError):
     def __init__(self) -> None:
         super().__init__(
-            "Jira ha rifiutato il token (scaduto o revocato?): crearne uno nuovo e "
-            "rieseguire `jira-gantt token imposta`."
+            "Jira rejected the token (expired or revoked?): create a new one and run `jira-gantt token set`."
         )
 
 
 class JiraUnreachableError(JiraError):
     def __init__(self, url: str) -> None:
-        super().__init__(f"Jira non risponde su {url}: rete o VPN?")
+        super().__init__(f"Jira does not respond at {url}: network or VPN?")
 
 
 class JiraRequestError(JiraError):
-    """Jira ha risposto con un errore alla richiesta (es. JQL non valida, chiave inesistente)."""
+    """Jira answered the request with an error (e.g. invalid JQL, unknown key)."""

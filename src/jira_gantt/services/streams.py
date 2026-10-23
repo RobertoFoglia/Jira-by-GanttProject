@@ -1,7 +1,7 @@
-"""Gli stream su disco: `streams/<slug>/` con la definizione e le versioni del `.gan`.
+"""Streams on disk: `streams/<slug>/` with the definition and the versions of the `.gan`.
 
-Versioni: `<slug>-v<NNN>-<AAAA-MM-GG>.gan`, con accanto `.export.json` (fotografia di Jira) e `.diff.md` (report).
-Ogni esecuzione aggiunge una versione; nessun file esistente viene mai sovrascritto.
+Versions: `<slug>-v<NNN>-<YYYY-MM-DD>.gan`, next to `.export.json` (Jira snapshot) and `.diff.md` (report).
+Every run adds a version; no existing file is ever overwritten.
 """
 
 import re
@@ -21,15 +21,15 @@ _VERSION_FILE = re.compile(r"^(?P<slug>[a-z0-9-]+)-v(?P<number>\d{3,})-(?P<day>\
 
 
 class StreamError(Exception):
-    """Errore nella gestione degli stream su disco."""
+    """Error while handling streams on disk."""
 
 
 def slugify(name: str) -> str:
-    """«Firma digitale – fase 2» → «firma-digitale-fase-2»."""
+    """ "Digital signature – phase 2" → "digital-signature-phase-2"."""
     ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii")
     slug = re.sub(r"[^a-z0-9]+", "-", ascii_name.lower()).strip("-")
     if not slug:
-        raise StreamError(f"dal nome {name!r} non si ricava uno slug: indicarlo con --slug")
+        raise StreamError(f"no slug can be derived from the name {name!r}: pass one with --slug")
     return slug
 
 
@@ -65,7 +65,7 @@ class StreamStore:
     def load(self, slug: str) -> StreamDefinition:
         path = self.directory(slug) / DEFINITION_FILE
         if not path.exists():
-            raise StreamError(f"stream «{slug}» inesistente: manca {path}")
+            raise StreamError(f"stream '{slug}' does not exist: {path} is missing")
         with path.open("rb") as handle:
             return StreamDefinition.model_validate({"slug": slug, **tomllib.load(handle)})
 
@@ -84,26 +84,25 @@ class StreamStore:
         return VersionFiles(number, day, self.directory(slug) / f"{slug}-v{number:03d}-{day.isoformat()}.gan")
 
     def create_directory(self, definition: StreamDefinition) -> Path:
-        """Crea `streams/<slug>/` con `stream.toml`. Fallisce se lo stream esiste già."""
+        """Creates `streams/<slug>/` with `stream.toml`. Fails if the stream already exists."""
         directory = self.directory(definition.slug)
         if self.exists(definition.slug):
-            raise StreamError(f"lo stream «{definition.slug}» esiste già in {directory}")
+            raise StreamError(f"stream '{definition.slug}' already exists in {directory}")
         directory.mkdir(parents=True, exist_ok=True)
         write_new(directory / DEFINITION_FILE, tomli_w.dumps(_definition_to_toml(definition)).encode("utf-8"))
         return directory
 
 
 def write_new(path: Path, content: bytes) -> None:
-    """Scrive un file nuovo; se esiste già si ferma, non sovrascrive mai."""
+    """Writes a new file; stops if it already exists, never overwrites."""
     try:
         with path.open("xb") as handle:
             handle.write(content)
     except FileExistsError as exc:
-        raise StreamError(f"{path} esiste già: non si sovrascrive") from exc
+        raise StreamError(f"{path} already exists: it is never overwritten") from exc
 
 
 def _definition_to_toml(definition: StreamDefinition) -> dict[str, Any]:
-    data = definition.model_dump(by_alias=True, exclude={"slug"}, exclude_none=True)  # date TOML native
-    perimeter = {k: v for k, v in data.pop("perimetro").items() if v}
-    data["perimetro"] = perimeter
+    data = definition.model_dump(exclude={"slug"}, exclude_none=True)  # native TOML dates
+    data["perimeter"] = {k: v for k, v in data["perimeter"].items() if v}
     return data

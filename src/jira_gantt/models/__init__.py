@@ -1,4 +1,4 @@
-"""Modelli Pydantic condivisi dal nucleo e dagli ingressi."""
+"""Pydantic models shared by the core and the entry points."""
 
 from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
 from jira_gantt.models.snapshot import JiraSnapshot

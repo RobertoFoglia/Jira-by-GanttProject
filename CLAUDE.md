@@ -1,276 +1,305 @@
 
 # GanttProject
-sito web: https://www.ganttproject.biz/
-git repository: https://github.com/bardsoftware/ganttproject
-Versione in uso: **3.4.3396** (installata in `/Applications/GanttProject.app`; sorgente al tag `ganttproject-3.4.3396`).
+Website: https://www.ganttproject.biz/
+Git repository: https://github.com/bardsoftware/ganttproject
+Version in use: **3.4.3396** (installed in `/Applications/GanttProject.app`; source at tag `ganttproject-3.4.3396`).
 
-# Scopo
+# Language
 
-L'applicazione serve a **seguire gli stream di progetto**. Uno **stream** (o topic) è un filone di lavoro che il team
-porta avanti nel tempo, fatto di un insieme di epiche o di ticket Jira: per esempio «Firma digitale» o «Migrazione archivio».
+- **The project language is English**: code, identifiers, docstrings, comments, tests, documentation, CLI commands and
+  messages, `stream.toml` keys, `.gan` column names, notes and baselines, and the `.diff.md` reports.
+- **Data coming from Jira can be in any language**: issue types (`Epic`/`Epica`, `Story`/`Storia`), status names
+  (`Blocked`/`Bloccato`), field names, priorities, summaries and holidays. Never assume English when reading Jira data:
+  rely on stable identifiers (status category, field schema, issue type flags) and, where names are unavoidable, accept
+  the known variants in every language (see `jira/mapping.py`, `gan/colors.py`, `PRIORITIES` in `gan/builder.py`).
+- **Older files in Italian are still read**: streams created before the translation (2026-10-23) have Italian
+  `stream.toml` keys (`nome`, `descrizione`, `perimetro`, `ticket`, `data_partenza`, `creato_il`), Italian `.gan`
+  column names (`gan/columns.py`, `OLD_NAMES`) and Italian estimate sources (`EstimateSource.OLD_NAMES`). They are
+  accepted when reading; new files are always written in English.
 
-Per ogni stream esiste **un file `.gan` che lo rappresenta** e che evolve per **versioni successive**:
+# Purpose
 
-1. **Si definisce lo stream** una volta: nome, descrizione e perimetro su Jira (chiavi di epica oppure una JQL).
-2. **Ogni esecuzione aggiunge una versione nuova** del `.gan` dello stream, costruita sulla precedente. Prende da Jira
-   ciò che manca (issue nuove) e aggiorna le informazioni descrittive. Le versioni precedenti non si toccano mai.
-3. **Si pianifica a mano in GanttProject** sull'ultima versione: date, durate, dipendenze, task di sola pianificazione.
-4. **Si confronta l'avanzamento settimana per settimana** con le **baseline**: sotto ogni barra compare la pianificazione
-   di una settimana precedente, rossa se il task ora finisce più tardi e verde se finisce prima.
-5. **Si riportano su Jira** scadenze e stime decise nel Gantt (import `.gan` → Jira).
+The application **follows project streams**. A **stream** (or topic) is a line of work the team carries on over time,
+made of a set of Jira epics or tickets: for example "Digital signature" or "Archive migration".
 
-## Fonte di verità: il file `.gan`
+Each stream has **one `.gan` file representing it**, which evolves through **successive versions**:
 
-L'**ultima versione del `.gan` di uno stream è la fonte di verità** della pianificazione: struttura, date, durate,
-dipendenze, nomi dei task e task manuali. Di conseguenza:
+1. **The stream is defined** once: name, description and Jira perimeter (epic keys or a JQL).
+2. **Every run adds a new version** of the stream's `.gan`, built on the previous one. It takes from Jira what is
+   missing (new issues) and updates the descriptive information. Previous versions are never touched.
+3. **Planning is done by hand in GanttProject** on the latest version: dates, durations, dependencies, planning-only
+   tasks.
+4. **Progress is compared week by week** with **baselines**: under each bar GanttProject shows the plan of a previous
+   week, red if the task now ends later and green if it ends earlier.
+5. **Due dates and estimates decided in the Gantt are written back to Jira** (`.gan` → Jira import).
 
-- **Da Jira verso il `.gan`** arrivano solo le **aggiunte** (issue nuove nel perimetro) e l'aggiornamento delle **colonne
-  informative** (Stato, Assegnatario, Tipo, Story point, Scadenza Jira, % completamento = 100 per le issue in Done).
-  Ciò che su Jira contraddice il `.gan` (stima, scadenza, titolo, epica di appartenenza) **non si applica**: finisce nel
-  report delle differenze.
-- **Dal `.gan` verso Jira** si scrivono scadenza e stime, e in caso di conflitto vince il `.gan`.
+## Source of truth: the `.gan` file
 
-## Stream: nomenclatura e versioni
+The **latest `.gan` version of a stream is the source of truth** of the plan: structure, dates, durations,
+dependencies, task names and manual tasks. Therefore:
 
-| Elemento | Regola | Esempio |
+- **From Jira to the `.gan`** only **additions** arrive (new issues in the perimeter) plus updates of the
+  **informational columns** (Status, Assignee, Type, Story points, Jira due date, % complete = 100 for Done issues).
+  Whatever on Jira contradicts the `.gan` (estimate, due date, summary, parent epic) is **not applied**: it goes into
+  the differences report.
+- **From the `.gan` to Jira** due dates and estimates are written, and on conflict the `.gan` wins.
+
+## Streams: naming and versions
+
+| Item | Rule | Example |
 |---|---|---|
-| Identificativo dello stream | slug in kebab-case, minuscolo, senza spazi né accenti; non cambia mai | `firma-digitale` |
-| Definizione | `streams/<slug>/stream.toml`: `nome`, `descrizione`, `perimetro` (`ticket = [...]` oppure `jql = "..."`), `data_partenza` (facoltativa), `creato_il` | `streams/firma-digitale/stream.toml` |
-| Versione del `.gan` | `streams/<slug>/<slug>-v<NNN>-<AAAA-MM-GG>.gan`: numero progressivo a tre cifre (ordine certo, anche più versioni nello stesso giorno) e data dell'esecuzione | `firma-digitale-v001-2026-10-22.gan` |
-| Fotografia di Jira della versione | accanto al `.gan`, stesso nome: `.export.json` | `firma-digitale-v001-2026-10-22.export.json` |
-| Report della versione | accanto al `.gan`: `.diff.md` | `firma-digitale-v001-2026-10-22.diff.md` |
-| Registro di un import su Jira | `streams/<slug>/import-AAAA-MM-GG.md` | `import-2026-10-29.md` |
-| Dentro il `.gan` | `<project name>` = nome dello stream; `<description>` = descrizione e perimetro; le epiche sono i task di primo livello | `name="Firma digitale"` |
-| Baseline | `Creazione stream` (nella `v001`, alla creazione); poi `Settimana AAAA-Www` | `Settimana 2026-W43` |
+| Stream identifier | kebab-case slug, lowercase, no spaces or accents; never changes | `digital-signature` |
+| Definition | `streams/<slug>/stream.toml`: `name`, `description`, `perimeter` (`tickets = [...]` or `jql = "..."`), `start_date` (optional), `created_at` | `streams/digital-signature/stream.toml` |
+| `.gan` version | `streams/<slug>/<slug>-v<NNN>-<YYYY-MM-DD>.gan`: three-digit sequence number (certain order, even with several versions on the same day) and run date | `digital-signature-v001-2026-10-22.gan` |
+| Jira snapshot of the version | next to the `.gan`, same name: `.export.json` | `digital-signature-v001-2026-10-22.export.json` |
+| Version report | next to the `.gan`: `.diff.md` | `digital-signature-v001-2026-10-22.diff.md` |
+| Log of a Jira import | `streams/<slug>/import-YYYY-MM-DD.md` | `import-2026-10-29.md` |
+| Inside the `.gan` | `<project name>` = stream name; `<description>` = description and perimeter; epics are the top-level tasks | `name="Digital signature"` |
+| Baselines | `Stream created` (in `v001`, at creation); then `Week YYYY-Www` | `Week 2026-W43` |
 
-- **Ogni esecuzione è in aggiunta**: crea sempre un file nuovo partendo dall'ultima versione dello stream e non
-  sovrascrive né cancella le versioni precedenti, i report o le fotografie.
-- La cartella `streams/` è lo **storico versionato** degli stream e sta nel repository git.
+- **Every run is additive**: it always creates a new file starting from the latest version of the stream and never
+  overwrites or deletes previous versions, reports or snapshots.
+- The `streams/` folder is the **versioned history** of the streams. It contains real Jira data, so it is ignored by
+  git and stays local.
 
-## Decisioni prese
+## Decisions
 
-| Tema | Decisione |
+| Topic | Decision |
 |---|---|
-| Perimetro dello stream | **lista di ticket** (qualsiasi tipo): ogni ticket con tutto ciò che sta sotto (epica → storie e task → sotto-task), più gli antenati come contenitori; oppure **JQL**: i risultati, i loro sotto-task e gli antenati. Un ticket inesistente blocca la creazione |
-| Output | solo `.gan` nativo. MSPDI e MPX non portano le baseline, né in import né in export (verificato nel codice) |
-| Base di ogni versione | l'ultima versione dello stream: si conserva tutto (task manuali, note, colori, risorse, viste, baseline, date, durate) |
-| Issue già presenti | il `.gan` vince: restano date, durate, nome, posizione e dipendenze. Si aggiornano solo le colonne informative e il 100% per le issue in Done; le divergenze di Jira vanno nel report |
-| Issue nuove | si annidano sotto storia o epica; durata dalla stima (28.800 s = 1 giorno); FS dai link «blocks»; partono dalla `data_partenza` dello stream (se assente: dal giorno dell'esecuzione) o dopo i loro predecessori; senza stima durano 1 giorno con «Fonte stima» = «da stimare» |
-| Issue sparite dal perimetro | restano nel file, con Stato = «non più in Jira (data)» |
-| Prima versione di uno stream | si genera tutta da Jira, con le stesse regole delle issue nuove, e contiene già una baseline **«Creazione stream»** con le date di tutti i task (riassuntivi compresi) così come sono stati creati: è il riferimento di partenza dello stream |
-| Date dallo storico di Jira | inizio = **primo passaggio a uno stato di categoria «In corso»** (conta la categoria, non il nome: vale anche «In revisione»). Issue in corso: da quel giorno fino alla partenza più la stima rimanente. Issue chiuse: da quel giorno alla data di risoluzione. Le dipendenze non spostano issue già iniziate o chiuse. Senza storico valgono le regole delle issue nuove (chiuse: tempo registrato prima della risoluzione). La data va nella colonna «In corso dal» |
-| Baseline | si conservano sempre, compresa «Creazione stream»; una nuova si crea dalla versione precedente, su richiesta, con nome `Settimana AAAA-Www` (da confermare se automatica al primo export della settimana) |
-| Colonne Jira nel `.gan` | ID Jira (la chiave della issue, es. PROJ-123; fino al 2026-10-23 si chiamava «Chiave Jira», nome da riconoscere ancora in lettura), Tipo, Stato, Assegnatario, Story point, Scadenza Jira, Fonte stima, Stima Jira (gg), In corso dal: `tpc0`…`tpc8`. Le colonne nuove si aggiungono **in fondo**, così gli id esistenti non cambiano. Visibili di default, in quest'ordine: ID Jira, Nome, inizio, fine, Stato, Assegnatario |
-| Colore delle barre | dallo **stato della issue** (`gan/colors.py`), prima regola vera: **verde** `#43A047` chiusa (vince sempre) → **rosso** `#E53935` bloccata (stato «bloccato/blocked/impedito», oppure issue in corso con un «is blocked by» aperto nello stream; per una issue da fare quel link è solo la dipendenza) o in ritardo (ultimo giorno dopo la scadenza Jira, o già passato) → **blu** `#1E88E5` in corso → **grigio** `#9E9E9E` da fare. Grigio chiaro `#CFD8DC` per gruppi senza issue e issue non più in Jira. «Oggi» = data della versione. **A rischio non ha un colore**: i motivi (da stimare; scadenza Jira entro 5 giorni lavorativi) vanno nella **nota del task**, che inizia con «A rischio (calcolato il AAAA-MM-GG):». Legenda, issue rosse e issue a rischio con i motivi nel `.diff.md`. In `aggiorna` il colore si ricalcola solo se è ancora un colore della palette: uno scelto a mano in GanttProject vince |
-| Calendario | lun–ven, festività nazionali italiane scritte anche nel `.gan` |
-| Import `.gan` → Jira | riporta su Jira **solo scadenza e stima** dei task con «ID Jira»: fine del task → `duedate`, durata → stima. Si confronta il `.gan` con la sua `.export.json`; si scrive solo ciò che è cambiato |
-| Task manuali (senza chiave) | restano solo nel Gantt; l'import non crea issue |
-| Conflitti all'import | **vince il `.gan`**, anche se la issue è cambiata su Jira dopo l'export; il report elenca i valori Jira sovrascritti |
+| Stream perimeter | **list of tickets** (any type): each ticket with everything below it (epic → stories and tasks → sub-tasks), plus the ancestors as containers; or **JQL**: the results, their sub-tasks and the ancestors. A non-existent ticket blocks the creation |
+| Output | native `.gan` only. MSPDI and MPX do not carry baselines, neither on import nor on export (verified in the code) |
+| Base of each version | the latest version of the stream: everything is kept (manual tasks, notes, colors, resources, views, baselines, dates, durations) |
+| Issues already present | the `.gan` wins: dates, durations, name, position and dependencies stay. Only the informational columns and the 100% for Done issues are updated; Jira divergences go into the report |
+| New issues | nested under their story or epic; duration from the estimate (28,800 s = 1 day); FS from "blocks" links; they start on the stream `start_date` (if missing: the day of the run) or after their predecessors; without an estimate they last 1 day with "Estimate source" = "to estimate" |
+| Issues gone from the perimeter | they stay in the file, with Status = "no longer in Jira (date)" |
+| First version of a stream | generated entirely from Jira, with the same rules as new issues, and it already contains a **"Stream created"** baseline with the dates of every task (summaries included) as created: it is the starting reference of the stream |
+| Dates from the Jira history | start = **first transition to a status of the "In Progress" category** (the category counts, not the name: "In Review" counts too). In-progress issues: from that day until the start date plus the remaining estimate. Closed issues: from that day to the resolution date. Dependencies do not move issues already started or closed. Without history the new-issue rules apply (closed: time logged before the resolution). The date goes into the "In progress since" column |
+| Baselines | always kept, including "Stream created"; a new one is created from the previous version, on request, named `Week YYYY-Www` (to be confirmed whether it becomes automatic at the first export of the week) |
+| Jira columns in the `.gan` | Jira ID (the issue key, e.g. PROJ-123), Type, Status, Assignee, Story points, Jira due date, Estimate source, Jira estimate (days), In progress since: `tpc0`…`tpc8`. New columns are always **appended at the end**, so existing ids never change. Visible by default, in this order: Jira ID, Name, Begin date, End date, Status, Assignee |
+| Bar colors | from the **issue status** (`gan/colors.py`), first matching rule: **green** `#43A047` closed (always wins) → **red** `#E53935` blocked (status "blocked/bloccato/impedito", or an in-progress issue with an open "is blocked by" in the stream; for a to-do issue that link is just the dependency) or late (last day after the Jira due date, or already past) → **blue** `#1E88E5` in progress → **grey** `#9E9E9E` to do. Light grey `#CFD8DC` for groups without an issue and issues no longer in Jira. "Today" = date of the version. **At risk has no color**: the reasons (to estimate; Jira due date within 5 working days) go into the **task note**, which starts with "At risk (computed on YYYY-MM-DD):". Legend, red issues and at-risk issues with their reasons in the `.diff.md`. In `update` the color is recomputed only if it is still a palette color: a color chosen by hand in GanttProject wins |
+| Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
+| `.gan` → Jira import | writes back to Jira **only the due date and the estimate** of tasks with a "Jira ID": task end → `duedate`, duration → estimate. The `.gan` is compared with its `.export.json`; only what changed is written |
+| Manual tasks (no key) | they stay only in the Gantt; the import does not create issues |
+| Conflicts on import | **the `.gan` wins**, even if the issue changed on Jira after the export; the report lists the overwritten Jira values |
 
-## Stato delle funzionalità
+## Feature status
 
-| # | Funzionalità | Comando | Stato |
+| # | Feature | Command | Status |
 |---|---|---|---|
-| 1 | Creazione di uno stream da lista di ticket o JQL, con la versione `v001` | `stream crea` | fatta (2026-10-22), testata con Jira simulato; da provare sul Jira reale |
-| – | Token nel Portachiavi | `token imposta / verifica / cancella` | fatta |
-| – | Nuova versione di uno stream esistente, con fusione dalla precedente | `aggiorna` | da fare |
-| – | Elenco delle versioni, baseline settimanali, import `.gan` → Jira | `versioni`, `--baseline`, `importa` | da fare |
+| 1 | Creation of a stream from a list of tickets or a JQL, with version `v001` | `stream create` | done (2026-10-22), tested with a fake Jira and on the real Jira |
+| – | Token in the Keychain | `token set / check / delete` | done |
+| – | New version of an existing stream, merged from the previous one | `update` | to do |
+| – | List of versions, weekly baselines, `.gan` → Jira import | `versions`, `--baseline`, `import` | to do |
 
-# Stack tecnologico
+# Technology stack
 
-| Esigenza | Scelta |
+| Need | Choice |
 |---|---|
-| Linguaggio | Python ≥ 3.12 (sul Mac c'è 3.13 come `python3`) |
-| Progetto, dipendenze, lock, avvio | **uv** con `pyproject.toml` e `uv.lock` (`brew install uv`) |
+| Language | Python ≥ 3.12 (the Mac has 3.13 as `python3`) |
+| Project, dependencies, lock, run | **uv** with `pyproject.toml` and `uv.lock` (`brew install uv`) |
 | CLI | **Typer** + **Rich** |
-| Modello e convalida di `export.json` | **Pydantic v2** (genera anche il JSON Schema) |
-| Configurazione | **pydantic-settings** (variabili `JIRA_GANTT_*` e `.env`) |
-| Lettura, modifica e convalida del `.gan` | **lxml**, con `ganttproject-3.4.xsd` |
-| Giorni lavorativi | **holidays** (`holidays.country_holidays("IT")`) |
-| Ordine topologico e cicli | `graphlib.TopologicalSorter` (libreria standard) |
-| Report delle differenze | **Jinja2** (template in `src/jira_gantt/templates/`) |
-| Test | **pytest**, **syrupy** (snapshot dei `.gan`), pytest-cov |
-| Qualità | **ruff** (lint e formattazione), **mypy** |
-| Server MCP nostro (fase 2) | **FastMCP**, incluso nell'SDK Python `mcp` |
-| REST API (fase 3) | **FastAPI** (OpenAPI generata, stessi modelli Pydantic), SSE per le operazioni lunghe |
-| Accesso a Jira | **httpx**: client REST v2 nostro, con i soli endpoint ammessi (letture, più la scrittura di scadenza e stime all'import) |
-| Test del client Jira | **respx** (simula le risposte di httpx: nessuna chiamata reale a Jira nei test) |
-| Custodia del token Jira | **keyring**, che su macOS usa il Portachiavi |
+| `export.json` model and validation | **Pydantic v2** (also generates the JSON Schema) |
+| Configuration | **pydantic-settings** (`JIRA_GANTT_*` variables and `.env`) |
+| Reading, editing and validating the `.gan` | **lxml**, with `ganttproject-3.4.xsd` |
+| Working days | **holidays** (`holidays.country_holidays("IT", language="en_US")`) |
+| Topological order and cycles | `graphlib.TopologicalSorter` (standard library) |
+| Differences report | **Jinja2** (templates in `src/jira_gantt/resources/templates/`) |
+| Tests | **pytest**, **syrupy** (snapshots of the `.gan` files), pytest-cov |
+| Quality | **ruff** (lint and formatting), **mypy** |
+| Our MCP server (phase 2) | **FastMCP**, included in the Python `mcp` SDK |
+| REST API (phase 3) | **FastAPI** (generated OpenAPI, same Pydantic models), SSE for long operations |
+| Jira access | **httpx**: our own REST v2 client, with only the allowed endpoints (reads, plus writing due dates and estimates on import) |
+| Jira client tests | **respx** (fakes httpx responses: no real Jira calls in tests) |
+| Jira token storage | **keyring**, which uses the Keychain on macOS |
 
-- Uno script bash, se serve, si limita a chiamare `uv run jira-gantt <comando>`.
+- A bash script, if needed, only calls `uv run jira-gantt <command>`.
 
-# Architettura: un nucleo, tre ingressi
+# Architecture: one core, three entry points
 
 ```
-                          ┌── CLI (Typer)              fase 1   jira_gantt/cli/
-nucleo jira_gantt/      ──┼── server MCP (FastMCP)     fase 2   jira_gantt/mcp_server/
- services/ + models/      └── REST API (FastAPI) + UI  fase 3   jira_gantt/api/
+                          ┌── CLI (Typer)              phase 1   jira_gantt/cli/
+core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_gantt/mcp_server/
+ services/ + models/      └── REST API (FastAPI) + UI  phase 3   jira_gantt/api/
 ```
 
-- **Regola: nessuna logica negli ingressi.** CLI, server MCP e REST API sono gusci sottili: convertono input e output,
-  chiamano un servizio del nucleo e gestiscono gli errori. Calcoli, fusione, baseline, convalida e report stanno solo
-  nel nucleo, che non importa mai Typer, FastMCP o FastAPI.
-- Ogni funzionalità nasce come **funzione di servizio** con modelli Pydantic in ingresso e in uscita, testata con pytest.
-  Poi la si espone dagli ingressi che servono, senza duplicarla.
-- **Fase 1, CLI**: ingresso unico, `uv run jira-gantt <comando>`. Il nucleo legge Jira da sé (pacchetto `jira/`) e
-  salva quanto scaricato nella `.export.json` della versione: è la fotografia della lettura, e serve all'import per
-  capire che cosa è cambiato nel `.gan`.
-- **Fase 2, server MCP**: gli stessi servizi diventano strumenti che Claude chiama direttamente (es. `scarica_da_jira`,
-  `genera_versione`, `crea_baseline`, `elenca_versioni`, `report_differenze`, `anteprima_import`); l'applicazione
-  dell'import su Jira resta sempre un'azione confermata dall'utente.
-- **Fase 3, REST API + UI**: FastAPI espone i servizi (es. `GET /streams`, `POST /streams`, `POST /streams/{slug}/versioni`,
-  `GET /streams/{slug}/versioni`, `GET /streams/{slug}/versioni/{data}/report`, `GET /streams/{slug}/versioni/{data}/gan`,
-  `POST /streams/{slug}/import`). La UI (React, Vue o HTMX) usa un client TypeScript
-  generato dall'OpenAPI e riceve l'avanzamento delle operazioni lunghe con SSE. Valore aggiunto: un Gantt nel browser
-  con **più baseline sovrapposte**, che GanttProject non mostra (es. frappe-gantt, licenza MIT).
+- **Rule: no logic in the entry points.** CLI, MCP server and REST API are thin shells: they convert input and output,
+  call a core service and handle errors. Calculations, merging, baselines, validation and reports live only in the
+  core, which never imports Typer, FastMCP or FastAPI.
+- Every feature starts as a **service function** with Pydantic models as input and output, tested with pytest. Then it
+  is exposed from the entry points that need it, without duplicating it.
+- **Phase 1, CLI**: single entry point, `uv run jira-gantt <command>`. The core reads Jira itself (`jira/` package) and
+  saves what it downloaded in the version's `.export.json`: it is the snapshot of the read, and the import uses it to
+  find out what changed in the `.gan`.
+- **Phase 2, MCP server**: the same services become tools Claude calls directly (e.g. `fetch_from_jira`,
+  `generate_version`, `create_baseline`, `list_versions`, `differences_report`, `import_preview`); applying the import
+  to Jira always stays an action confirmed by the user.
+- **Phase 3, REST API + UI**: FastAPI exposes the services (e.g. `GET /streams`, `POST /streams`,
+  `POST /streams/{slug}/versions`, `GET /streams/{slug}/versions`, `GET /streams/{slug}/versions/{date}/report`,
+  `GET /streams/{slug}/versions/{date}/gan`, `POST /streams/{slug}/import`). The UI (React, Vue or HTMX) uses a
+  TypeScript client generated from the OpenAPI and receives the progress of long operations through SSE. Added value:
+  a Gantt in the browser with **several overlapping baselines**, which GanttProject does not show (e.g. frappe-gantt,
+  MIT license).
 
-## Struttura del progetto (layout standard Python, «src layout» PyPA)
+## Project structure (standard Python layout, PyPA "src layout")
 
 ```
 .
-├── pyproject.toml              PEP 621: metadati, dipendenze, [project.scripts] jira-gantt = "jira_gantt.cli:app",
-│                               [dependency-groups] dev, configurazione di ruff, mypy, pytest, coverage
-├── uv.lock                     dipendenze bloccate (nel repository)
-├── .python-version             3.13 (letto da uv)
-├── README.md                   installazione e uso
-├── CHANGELOG.md                Keep a Changelog, versioni SemVer
-├── .gitignore                  .venv/, __pycache__/, .pytest_cache/, .mypy_cache/, .ruff_cache/, .coverage
-├── .env.example                variabili di configurazione, senza segreti (il .env vero è ignorato da git)
+├── pyproject.toml              PEP 621: metadata, dependencies, [project.scripts] jira-gantt = "jira_gantt.cli:app",
+│                               [dependency-groups] dev, ruff, mypy, pytest and coverage configuration
+├── uv.lock                     locked dependencies (in the repository)
+├── .python-version             3.13 (read by uv)
+├── README.md                   installation and usage
+├── CHANGELOG.md                Keep a Changelog, SemVer versions
+├── .gitignore                  .venv/, __pycache__/, caches, .coverage, .env, streams/
+├── .env.example                configuration variables, no secrets (the real .env is ignored by git)
 ├── CLAUDE.md
-├── docs/                       jira-accesso.md, gan-format.md, jira-lettura.md, mappatura.md
+├── docs/                       jira-access.md
 ├── src/
 │   └── jira_gantt/
 │       ├── __init__.py         __version__
 │       ├── __main__.py         python -m jira_gantt → CLI
-│       ├── py.typed            pacchetto tipizzato (PEP 561)
-│       ├── config.py           impostazioni con pydantic-settings (env JIRA_GANTT_*)
-│       ├── models/             modelli Pydantic: export Jira, issue, versione, report
-│       ├── services/           NUCLEO: fetch, plan, streams, create_stream, report (poi merge, baseline, jira_import)
-│       ├── gan/                lettura, scrittura e convalida XSD del .gan (lxml)
-│       ├── workdays.py         giorni lavorativi e festività IT (holidays)
-│       ├── clock.py            ora corrente (sostituibile nei test)
-│       ├── jira/               accesso a Jira in sola lettura e token nel Portachiavi (keyring)
-│       ├── resources/          dati del pacchetto, letti con importlib.resources:
+│       ├── py.typed            typed package (PEP 561)
+│       ├── config.py           settings with pydantic-settings (env JIRA_GANTT_*)
+│       ├── models/             Pydantic models: Jira issues, stream definition, snapshot
+│       ├── services/           CORE: fetch, plan, streams, create_stream, report (later merge, baseline, jira_import)
+│       ├── gan/                building, columns, colors and XSD validation of the .gan (lxml)
+│       ├── workdays.py         working days and Italian holidays (holidays)
+│       ├── clock.py            current time (replaceable in tests)
+│       ├── jira/               Jira access and token in the Keychain (keyring)
+│       ├── resources/          package data, read with importlib.resources:
 │       │   ├── ganttproject-3.4.xsd
-│       │   └── templates/      template Jinja2 del report
-│       ├── cli/                fase 1: Typer, senza logica
-│       ├── mcp_server/         fase 2: FastMCP, senza logica
-│       └── api/                fase 3: FastAPI, senza logica
+│       │   └── templates/      Jinja2 report templates
+│       ├── cli/                phase 1: Typer, no logic
+│       ├── mcp_server/         phase 2: FastMCP, no logic
+│       └── api/                phase 3: FastAPI, no logic
 ├── tests/
-│   ├── conftest.py             fixture comuni
-│   ├── fixtures/               export.json e .gan d'esempio
-│   ├── unit/                   un file di test per modulo del nucleo (test_merge.py, …)
-│   ├── integration/            CLI con typer.testing.CliRunner, poi MCP e API
-│   └── __snapshots__/          snapshot syrupy dei .gan generati
-├── .claude/skills/jira-gantt/  skill /jira-gantt <slug-stream> [baseline]
-└── streams/                    uno per stream, nel repository git (storico versionato)
+│   ├── conftest.py             shared fixtures (in-memory Keychain, fake Jira)
+│   ├── unit/                   one test file per core module
+│   └── integration/            CLI with typer.testing.CliRunner (later MCP and API), with syrupy snapshots
+└── streams/                    one folder per stream, ignored by git (versioned history, local only)
     └── <slug>/
-        ├── stream.toml         nome, descrizione, perimetro Jira, data di partenza
-        ├── <slug>-vNNN-AAAA-MM-GG.gan          versioni, una per esecuzione, mai sovrascritte
-        ├── <slug>-vNNN-AAAA-MM-GG.export.json  fotografia di Jira usata per quella versione
-        ├── <slug>-vNNN-AAAA-MM-GG.diff.md      report della versione
-        └── import-AAAA-MM-GG.md             registro degli import su Jira
+        ├── stream.toml         name, description, Jira perimeter, start date
+        ├── <slug>-vNNN-YYYY-MM-DD.gan          versions, one per run, never overwritten
+        ├── <slug>-vNNN-YYYY-MM-DD.export.json  Jira snapshot used for that version
+        ├── <slug>-vNNN-YYYY-MM-DD.diff.md      version report
+        └── import-YYYY-MM-DD.md             log of the Jira imports
 ```
 
-Convenzioni:
+Conventions:
 
-- Nomi di pacchetti, moduli e identificatori in **inglese**, secondo PEP 8. Docstring, messaggi all'utente e documentazione in **italiano**.
-- **Import assoluti** (`from jira_gantt.services import merge`). Il nucleo (`models/`, `services/`, `gan/`, `jira/`, `workdays.py`) non importa mai `cli/`, `mcp_server/` o `api/`.
-- Annotazioni di tipo ovunque; mypy in modalità `strict` su `src/`.
-- Le risorse (XSD, template) stanno **dentro il pacchetto** e si leggono con `importlib.resources`, così funzionano anche a pacchetto installato. Il file `ganttproject-3.4.xsd` nella radice si sposterà in `src/jira_gantt/resources/` alla creazione dello scheletro.
-- Configurazione solo da variabili d'ambiente o da `.env` (pydantic-settings); nessun segreto nel repository.
-- Versione in `pyproject.toml` (SemVer) ed esposta in `jira_gantt.__version__`.
+- Everything in **English** (see "Language"), names following PEP 8.
+- **Absolute imports** (`from jira_gantt.services import merge`). The core (`models/`, `services/`, `gan/`, `jira/`,
+  `workdays.py`) never imports `cli/`, `mcp_server/` or `api/`.
+- Type annotations everywhere; mypy in `strict` mode on `src/`.
+- Resources (XSD, templates) live **inside the package** and are read with `importlib.resources`, so they work when the
+  package is installed too.
+- Configuration only from environment variables or `.env` (pydantic-settings); no secrets in the repository.
+- Version in `pyproject.toml` (SemVer), exposed as `jira_gantt.__version__`.
 
-## Comandi
+## Commands
 
 ```bash
-uv sync                                    # crea l'ambiente e installa le dipendenze bloccate
-uv run jira-gantt token imposta            # chiede il token (input nascosto) e lo salva nel Portachiavi
-uv run jira-gantt token verifica           # prova il token su /rest/api/2/myself, senza mostrarlo
-uv run jira-gantt stream crea "Firma digitale" --ticket PROJ-12,PROJ-40   # oppure --jql "…"; [--slug] [--descrizione] [--data-partenza AAAA-MM-GG]
-uv run jira-gantt stream elenca
-uv run jira-gantt aggiorna firma-digitale [--baseline "Settimana 2026-W43"]   # legge Jira e aggiunge una versione
-uv run jira-gantt versioni firma-digitale  # elenco delle versioni con data, task, baseline, problemi
-uv run jira-gantt verifica streams/firma-digitale/firma-digitale-2026-10-22.gan   # buona forma e XSD
-uv run jira-gantt importa firma-digitale   # anteprima verso Jira dell'ultima versione (nessuna scrittura)
-uv run jira-gantt importa firma-digitale --applica   # scrive scadenze e stime, dopo conferma
-uv run python -m jira_gantt --help         # equivalente al comando jira-gantt
-uv run pytest                              # test (--snapshot-update solo per cambi voluti)
-uv run pytest --cov=jira_gantt             # copertura
-uv build                                   # wheel e sdist in dist/
+uv sync                                    # creates the environment and installs the locked dependencies
+uv run jira-gantt token set                # asks for the token (hidden input) and saves it in the Keychain
+uv run jira-gantt token check              # tries the token on /rest/api/2/myself, without showing it
+uv run jira-gantt stream create "Digital signature" --ticket PROJ-12,PROJ-40   # or --jql "…"; [--slug] [--description] [--start-date YYYY-MM-DD]
+uv run jira-gantt stream list
+uv run jira-gantt update digital-signature [--baseline "Week 2026-W43"]   # reads Jira and adds a version
+uv run jira-gantt versions digital-signature  # list of versions with date, tasks, baselines, problems
+uv run jira-gantt verify streams/digital-signature/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
+uv run jira-gantt import digital-signature    # preview towards Jira of the latest version (no writes)
+uv run jira-gantt import digital-signature --apply   # writes due dates and estimates, after confirmation
+uv run python -m jira_gantt --help         # same as the jira-gantt command
+uv run pytest                              # tests (--snapshot-update only for intended changes)
+uv run pytest --cov=jira_gantt             # coverage
+uv build                                   # wheel and sdist in dist/
 uv run ruff check --fix . && uv run ruff format . && uv run mypy src
 ```
 
-# Regole
+# Rules
 
-- **Jira si legge per generare il `.gan` e si scrive solo con l'import**, e solo `duedate` e stime delle issue già
-  presenti nel `.gan`. Nessun'altra scrittura: né issue nuove, né summary, stato, assegnatario, link, commenti,
-  transizioni o allegati. Solo gli endpoint e i campi elencati in «Accesso a Jira».
-- **L'import è sempre in due tempi**: prima l'anteprima, senza scritture (`jira-gantt importa F.gan`), poi l'applicazione
-  solo con `--applica`, dopo la conferma dell'utente. Ogni applicazione lascia un registro `streams/<slug>/import-AAAA-MM-GG.md`
-  (issue, campo, valore Jira prima, valore scritto).
-- **Il `.gan` è la fonte di verità**: un dato di Jira che contraddice la pianificazione del `.gan` non lo modifica mai,
-  finisce nel report.
-- **Il token Jira sta solo nel Portachiavi macOS**, tramite `keyring`. Mai nel repository, in `export.json`, in `.env`,
-  nei log, nei messaggi di errore o nella riga di comando. Claude non lo legge e non lo stampa.
-- **Mai sovrascrivere né cancellare** file in `streams/`: ogni esecuzione aggiunge una versione nuova dello stream.
-- **Gli `id` dei task restano stabili** fra le versioni: le baseline si legano ai task per `id`. Il legame fra task e issue è la colonna «ID Jira».
-- Ogni `.gan` prodotto deve passare la convalida con `ganttproject-3.4.xsd` prima di essere consegnato.
-- Le date di Jira che mancano (stime) non si inventano: si propongono all'utente e si marcano in «Fonte stima».
+- **Jira is read to generate the `.gan` and written only by the import**, and only `duedate` and estimates of issues
+  already in the `.gan`. No other write: no new issues, no summary, status, assignee, links, comments, transitions or
+  attachments. Only the endpoints and fields listed in "Jira access".
+- **The import always has two steps**: first the preview, without writes (`jira-gantt import <slug>`), then applying
+  it only with `--apply`, after the user's confirmation. Every application leaves a log
+  `streams/<slug>/import-YYYY-MM-DD.md` (issue, field, Jira value before, value written).
+- **The `.gan` is the source of truth**: Jira data contradicting the plan in the `.gan` never changes it; it goes into
+  the report.
+- **The Jira token lives only in the macOS Keychain**, through `keyring`. Never in the repository, in `export.json`, in
+  `.env`, in logs, in error messages or on the command line. Claude does not read it and does not print it.
+- **Never overwrite or delete** files in `streams/`: every run adds a new version of the stream.
+- **Task `id`s stay stable** across versions: baselines are linked to tasks by `id`. The link between task and issue
+  is the "Jira ID" column.
+- Every `.gan` produced must pass validation against `ganttproject-3.4.xsd` before it is delivered.
+- Missing Jira values (estimates) are never invented: they are proposed to the user and marked in "Estimate source".
+- **No reference to the organisation** in the repository files (URLs, hosts, real ticket keys): examples use
+  `https://jira.example.com` and fictitious keys such as `PROJ-123`. Real data lives only in `.env` and `streams/`,
+  both ignored by git.
 
-# Formato .gan: fatti essenziali (dettagli in `ganttproject-3.4.xsd`)
+# The .gan format: key facts (details in `ganttproject-3.4.xsd`)
 
-- I task sono annidati per gerarchia; `start` è `AAAA-MM-GG`; `duration` è in **giorni lavorativi**; `meeting="true"` indica una milestone.
-- `<depend>` sta **nel task predecessore**, con `id` = successore; `type` 1=SS 2=FS 3=FF 4=SF; `hardness` Strong o Rubber.
-- `priority`: 3 lowest, 0 low, 1 normal, 2 high, 4 highest. `webLink` va scritto URL-encoded.
-- Colonne custom: `<taskproperty id="tpcN" type="custom" valuetype=…>`, con i valori in `<customproperty>`.
-- Baseline: `<previous><previous-tasks name><previous-task id start duration meeting super/>`. In GanttProject se ne vede **una alla volta**, e il confronto è solo sulla **data di fine** (se coincide, la barra non si disegna).
-- In `<view>` GanttProject legge solo l'**ultima serie consecutiva** di `<option>`: vanno scritte tutte di seguito.
-- L'export senza interfaccia (`-export`) su macOS **non funziona** (apre l'interfaccia e va in errore): la verifica si fa con XSD più apertura manuale.
+- Tasks are nested by hierarchy; `start` is `YYYY-MM-DD`; `duration` is in **working days**; `meeting="true"` marks a
+  milestone.
+- `<depend>` sits **in the predecessor task**, with `id` = successor; `type` 1=SS 2=FS 3=FF 4=SF; `hardness` Strong
+  or Rubber.
+- `priority`: 3 lowest, 0 low, 1 normal, 2 high, 4 highest. `webLink` must be URL-encoded.
+- Custom columns: `<taskproperty id="tpcN" type="custom" valuetype=…>`, with the values in `<customproperty>`.
+- Notes: `<notes><![CDATA[…]]></notes>`, first child of the task.
+- Baselines: `<previous><previous-tasks name><previous-task id start duration meeting super/>`. GanttProject shows
+  **one at a time**, and compares only the **end date** (if it is the same, no bar is drawn).
+- In `<view>` GanttProject reads only the **last consecutive run** of `<option>`: they must all be written together.
+- Opening a `.gan` by double-click while GanttProject is starting fails ("Unknown view with ID=0"): start GanttProject
+  first, then use Project → Open.
+- Headless export (`-export`) **does not work** on macOS (it opens the UI and fails): verification is done with the XSD
+  plus a manual open.
 
-# Accesso a Jira (dettagli in `docs/jira-accesso.md`)
+# Jira access (details in `docs/jira-access.md`)
 
-Il progetto chiama Jira **da sé**, con un client REST proprio.
+The project calls Jira **itself**, with its own REST client.
 
-- **Jira Data Center**, REST API **v2**. L'URL non è nel codice né nel repository: si imposta in `JIRA_GANTT_JIRA_URL`,
-  nel file `.env` (ignorato da git; modello in `.env.example`). Se manca, i comandi si fermano con un messaggio chiaro.
-- **Nessun riferimento all'organizzazione** nei file del repository (URL, host, chiavi di ticket reali): negli esempi si
-  usano `https://jira.example.com` e chiavi fittizie come `PROJ-123`. I dati reali stanno solo in `.env` e in `streams/`,
-  entrambi ignorati da git.
-- **Autenticazione**: Personal Access Token nell'header `Authorization: Bearer <token>`. Si verifica con `GET /rest/api/2/myself`
-  (200 valido, 401/403 rifiutato, nessuna risposta = rete o VPN non raggiungibile).
-- **Token nel Portachiavi**: `keyring.set_password("jira-gantt", <url Jira>, token)` e `keyring.get_password(...)`. Si inserisce
-  con `jira-gantt token imposta` (input nascosto con `getpass`) e si legge solo dentro `jira/`, al momento della chiamata.
-- **Endpoint ammessi**, ed è il pacchetto `jira/` a garantirlo: espone solo queste funzioni, nient'altro.
-  - Letture:
-    - `GET /rest/api/2/myself`: verifica del token;
-    - `GET/POST /rest/api/2/search`: JQL, a pagine di 50 con `startAt`;
-    - `GET /rest/api/2/issue/{key}`: un antenato mancante, o il valore attuale prima di un import;
-    - `GET /rest/api/2/field`: id dei campi «Story Points» ed «Epic Link» dell'istanza;
-    - `GET /rest/api/2/status`: stati con la loro categoria, per riconoscere «In corso»;
-    - `GET /rest/api/2/project/{key}`: tipi di issue.
-  - **Unica scrittura**: `PUT /rest/api/2/issue/{key}`, con il corpo limitato a `{"fields": {"duedate": "AAAA-MM-GG",
-    "timetracking": {"remainingEstimate": "<n>h"}}}`, più `originalEstimate` solo se su Jira è vuota. Il client rifiuta
-    qualsiasi altro campo. Le stime si scrivono in **ore** (giorni × 8h), così non dipendono da quante ore vale «1d» in Jira.
-- **Corrispondenze dell'import**:
-  - la scadenza è l'**ultimo giorno lavorativo** del task: in GanttProject la fine è esclusiva, quindi si toglie un giorno lavorativo;
-  - stima: si aggiorna la **stima rimanente** (`remainingEstimate`); la **stima originale** si scrive solo se su Jira è vuota,
-    così resta il riferimento iniziale;
-  - le issue in Done non si toccano.
-- **Campi scaricati, solo questi**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee, duedate,
-  resolutiondate, timeoriginalestimate, timeestimate, timespent` più gli id di Story Points ed Epic Link. Niente description,
-  commenti o allegati: al `.gan` non servono.
-- **Storico degli stati**: solo per le issue già iniziate o chiuse, con `expand=changelog` e il solo campo `status`; se ne
-  legge unicamente il primo passaggio a uno stato di categoria «In corso» (gli id degli stati da `GET /rest/api/2/status`).
-- **Gerarchia** (Data Center): storie e task di un'epica con `"Epic Link" in (…)`, sotto-task con `parent in (…)`, in ordine `Rank ASC`.
-- **Strategia di chiamata: REST v2 diretta con `httpx`** (decisa il 2026-10-22). Il pacchetto `jira/` contiene un client
-  sincrono con Bearer, timeout, paginazione ed errori tradotti in eccezioni del dominio (token rifiutato, Jira
-  irraggiungibile, issue non trovata), sempre senza il token nei messaggi. Scartate mcp-atlassian (un processo in
-  più, token passato a un figlio) e atlassian-python-api (espone tutte le scritture).
+- **Jira Data Center**, REST API **v2**. The URL is not in the code or the repository: it is set in
+  `JIRA_GANTT_JIRA_URL`, in the `.env` file (ignored by git; template in `.env.example`). If missing, commands stop
+  with a clear message.
+- **Authentication**: Personal Access Token in the `Authorization: Bearer <token>` header. Checked with
+  `GET /rest/api/2/myself` (200 valid, 401/403 rejected, no answer = network or VPN not reachable).
+- **Token in the Keychain**: `keyring.set_password("jira-gantt", <Jira URL>, token)` and `keyring.get_password(...)`.
+  It is entered with `jira-gantt token set` (hidden input) and read only inside `jira/`, at call time.
+- **Allowed endpoints**, enforced by the `jira/` package: it exposes only these functions, nothing else.
+  - Reads:
+    - `GET /rest/api/2/myself`: token check;
+    - `GET/POST /rest/api/2/search`: JQL, in pages of 50 with `startAt`. In the POST body `validateQuery` must be a
+      boolean on Data Center (`false` for lenient searches by key), not `"warn"`;
+    - `GET /rest/api/2/issue/{key}`: a missing ancestor, or the current value before an import;
+    - `GET /rest/api/2/field`: ids of the instance's "Story Points" and "Epic Link" fields;
+    - `GET /rest/api/2/status`: statuses with their category, to recognise "In Progress";
+    - `GET /rest/api/2/project/{key}`: issue types.
+  - **Only write**: `PUT /rest/api/2/issue/{key}`, with the body limited to `{"fields": {"duedate": "YYYY-MM-DD",
+    "timetracking": {"remainingEstimate": "<n>h"}}}`, plus `originalEstimate` only if empty on Jira. The client
+    rejects any other field. Estimates are written in **hours** (days × 8h), so they do not depend on how many hours
+    "1d" is worth in Jira.
+- **Import mapping**:
+  - the due date is the **last working day** of the task: in GanttProject the end is exclusive, so one working day is
+    subtracted;
+  - estimate: the **remaining estimate** (`remainingEstimate`) is updated; the **original estimate** is written only if
+    empty on Jira, so it stays the initial reference;
+  - Done issues are not touched.
+- **Downloaded fields, only these**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee,
+  duedate, resolutiondate, timeoriginalestimate, timeestimate, timespent` plus the ids of Story Points and Epic Link. No
+  description, comments or attachments: the `.gan` does not need them.
+- **Status history**: only for issues already started or closed, with `expand=changelog` and the `status` field only;
+  only the first transition to a status of the "In Progress" category is read (status ids from
+  `GET /rest/api/2/status`).
+- **Hierarchy** (Data Center): stories and tasks of an epic with `"Epic Link" in (…)`, sub-tasks with `parent in (…)`,
+  ordered by `Rank ASC`.
+- **Call strategy: direct REST v2 with `httpx`** (decided on 2026-10-22). The `jira/` package contains a synchronous
+  client with Bearer, timeout, pagination and errors translated into domain exceptions (token rejected, Jira
+  unreachable, issue not found), never with the token in messages. Rejected: mcp-atlassian (one more process, token
+  passed to a child) and atlassian-python-api (exposes every write).
 
-## Prerequisiti (azioni dell'utente)
+## Prerequisites (user actions)
 
-1. **URL di Jira**: copiare `.env.example` in `.env` e impostare `JIRA_GANTT_JIRA_URL`.
-2. **Rete**: Jira raggiungibile (VPN accesa, se serve).
-3. **Token**: su Jira, Profilo → Personal Access Tokens → Create token; poi `uv run jira-gantt token imposta`.
-4. **Verifica**: `uv run jira-gantt token verifica` deve rispondere con il tuo nome.
+1. **Jira URL**: copy `.env.example` to `.env` and set `JIRA_GANTT_JIRA_URL`.
+2. **Network**: Jira reachable (VPN on, if needed).
+3. **Token**: on Jira, Profile → Personal Access Tokens → Create token; then `uv run jira-gantt token set`.
+4. **Check**: `uv run jira-gantt token check` must answer with your name.

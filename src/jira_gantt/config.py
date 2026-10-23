@@ -1,7 +1,7 @@
-"""Impostazioni dell'applicazione, da variabili d'ambiente `JIRA_GANTT_*` o dal file `.env`.
+"""Application settings, from `JIRA_GANTT_*` environment variables or the `.env` file.
 
-Il token di Jira non sta qui: vive solo nel Portachiavi (vedi `jira_gantt.jira.token`).
-L'URL di Jira non ha un valore predefinito: si imposta in `.env` (vedi `.env.example`), che non va nel repository.
+The Jira token is not here: it lives only in the Keychain (see `jira_gantt.jira.token`).
+The Jira URL has no default: it is set in `.env` (see `.env.example`), which never goes into the repository.
 """
 
 from pathlib import Path
@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class ConfigError(Exception):
-    """Configurazione mancante o non valida."""
+    """Missing or invalid configuration."""
 
 
 class Settings(BaseSettings):
@@ -29,12 +29,12 @@ class Settings(BaseSettings):
 
 
 def load_settings() -> Settings:
-    """Le impostazioni correnti; senza URL di Jira spiega dove impostarlo."""
+    """The current settings; without a Jira URL, explains where to set it."""
     try:
-        return Settings()  # type: ignore[call-arg]  # i valori arrivano da ambiente e .env
+        return Settings()  # type: ignore[call-arg]  # values come from the environment and .env
     except ValidationError as exc:
         if any(error["loc"] == ("jira_url",) for error in exc.errors()):
             raise ConfigError(
-                "URL di Jira non configurato: imposta JIRA_GANTT_JIRA_URL nel file .env (vedi .env.example)"
+                "Jira URL not configured: set JIRA_GANTT_JIRA_URL in the .env file (see .env.example)"
             ) from exc
         raise

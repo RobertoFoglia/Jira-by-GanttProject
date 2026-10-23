@@ -1,4 +1,4 @@
-"""Le issue di Jira, ridotte ai soli dati che servono al `.gan`."""
+"""Jira issues, reduced to the data the `.gan` needs."""
 
 import re
 from datetime import date
@@ -31,18 +31,18 @@ class JiraIssue(BaseModel):
     status_category: StatusCategory
     priority: str | None = None
     assignee: str | None = None
-    parent_key: str | None = Field(default=None, description="Storia o task padre di un sotto-task.")
-    epic_key: str | None = Field(default=None, description="Epica di una storia o di un task.")
+    parent_key: str | None = Field(default=None, description="Parent story or task of a sub-task.")
+    epic_key: str | None = Field(default=None, description="Epic of a story or a task.")
     due_date: date | None = None
     resolution_date: date | None = None
     original_estimate_s: int | None = None
     remaining_estimate_s: int | None = None
     time_spent_s: int | None = None
     story_points: float | None = None
-    blocks: list[str] = Field(default_factory=list, description="Issue che questa blocca (link «blocks»).")
-    blocked_by: list[str] = Field(default_factory=list, description="Issue che bloccano questa.")
+    blocks: list[str] = Field(default_factory=list, description='Issues this one blocks ("blocks" link).')
+    blocked_by: list[str] = Field(default_factory=list, description="Issues blocking this one.")
     started_at: date | None = Field(
-        default=None, description="Primo passaggio a uno stato di categoria «In corso», dallo storico di Jira."
+        default=None, description='First transition to a status of the "In Progress" category, from the Jira history.'
     )
 
     @property

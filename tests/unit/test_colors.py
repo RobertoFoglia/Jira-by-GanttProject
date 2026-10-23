@@ -7,12 +7,12 @@ from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.workdays import WorkCalendar
 
-TODAY = date(2026, 10, 22)  # giovedì
+TODAY = date(2026, 10, 22)  # Thursday
 CAL = WorkCalendar()
 STATUS_NAMES = {
-    StatusCategory.NEW: "Da fare",
-    StatusCategory.IN_PROGRESS: "In corso",
-    StatusCategory.DONE: "Completato",
+    StatusCategory.NEW: "To Do",
+    StatusCategory.IN_PROGRESS: "In Progress",
+    StatusCategory.DONE: "Done",
 }
 
 
@@ -28,7 +28,7 @@ def issue(
         key=key,
         kind=IssueKind.STORY,
         type_name="Story",
-        summary=f"Titolo {key}",
+        summary=f"Summary {key}",
         status=status or STATUS_NAMES[category],
         status_category=category,
         due_date=due,
@@ -69,8 +69,9 @@ def test_done_wins_even_when_late() -> None:
     assert status_of(late) is BarStatus.DONE
 
 
-def test_blocked_status_name_wins_over_to_estimate() -> None:
-    blocked = task(issue(category=StatusCategory.IN_PROGRESS, status="Bloccato"), source=EstimateSource.TO_ESTIMATE)
+@pytest.mark.parametrize("name", ["Blocked", "Bloccato", "Impedito"])  # Jira data can be in any language
+def test_blocked_status_name_wins_over_to_estimate(name: str) -> None:
+    blocked = task(issue(category=StatusCategory.IN_PROGRESS, status=name), source=EstimateSource.TO_ESTIMATE)
     assert status_of(blocked) is BarStatus.BLOCKED
 
 
@@ -85,7 +86,7 @@ def test_closed_or_external_blocker_does_not_block() -> None:
     assert status_of(task(issue(category=StatusCategory.IN_PROGRESS, blocked_by=["FD-9"])), closed) is (
         BarStatus.IN_PROGRESS
     )
-    assert status_of(task(issue(category=StatusCategory.IN_PROGRESS, blocked_by=["ALTRO-1"]))) is BarStatus.IN_PROGRESS
+    assert status_of(task(issue(category=StatusCategory.IN_PROGRESS, blocked_by=["OTHER-1"]))) is BarStatus.IN_PROGRESS
 
 
 def test_to_do_issue_waiting_for_predecessor_is_not_blocked() -> None:
@@ -94,9 +95,9 @@ def test_to_do_issue_waiting_for_predecessor_is_not_blocked() -> None:
 
 
 def test_late_when_last_day_after_jira_due_date() -> None:
-    # parte giovedì 22, dura 2 giorni: ultimo giorno venerdì 23
+    # starts Thursday 22, lasts 2 days: last day Friday 23
     assert status_of(task(issue(due=date(2026, 10, 22)))) is BarStatus.LATE
-    assert status_of(task(issue(due=date(2026, 10, 23)))) is not BarStatus.LATE  # finisce il giorno della scadenza
+    assert status_of(task(issue(due=date(2026, 10, 23)))) is not BarStatus.LATE  # ends on the due date
 
 
 def test_late_when_last_day_already_passed() -> None:
@@ -112,17 +113,15 @@ def test_at_risk_keeps_the_status_color() -> None:
 def test_risk_reason_to_estimate() -> None:
     reasons = risk_reasons(task(issue(), source=EstimateSource.TO_ESTIMATE), TODAY, CAL)
     assert len(reasons) == 1
-    assert reasons[0].startswith("da stimare")
+    assert reasons[0].startswith("to estimate")
 
 
 def test_risk_reason_due_within_five_workdays() -> None:
-    soon = task(issue(due=date(2026, 10, 28)), duration=1)  # gio 22 … mer 28 = 5 giorni lavorativi
-    later = task(issue(due=date(2026, 10, 29)), duration=1)  # 6 giorni lavorativi
-    assert risk_reasons(soon, TODAY, CAL) == [
-        "scadenza Jira vicina: 2026-10-28 (fra 5 giorni lavorativi, oggi compreso)"
-    ]
+    soon = task(issue(due=date(2026, 10, 28)), duration=1)  # Thu 22 … Wed 28 = 5 working days
+    later = task(issue(due=date(2026, 10, 29)), duration=1)  # 6 working days
+    assert risk_reasons(soon, TODAY, CAL) == ["Jira due date close: 2026-10-28 (in 5 working days, today included)"]
     assert risk_reasons(later, TODAY, CAL) == []
-    assert risk_reasons(task(issue(due=TODAY), duration=1), TODAY, CAL) == ["scadenza Jira vicina: 2026-10-22 (oggi)"]
+    assert risk_reasons(task(issue(due=TODAY), duration=1), TODAY, CAL) == ["Jira due date close: 2026-10-22 (today)"]
 
 
 def test_no_risk_for_done_issues_and_groups() -> None:
@@ -132,14 +131,15 @@ def test_no_risk_for_done_issues_and_groups() -> None:
 
 
 def test_risk_note_lists_every_reason() -> None:
-    note = risk_note(["primo", "secondo"], TODAY)
-    assert note == "A rischio (calcolato il 2026-10-22):\n- primo\n- secondo"
+    note = risk_note(["first", "second"], TODAY)
+    assert note == "At risk (computed on 2026-10-22):\n- first\n- second"
 
 
 def test_group_and_gone_issue_are_outside_jira() -> None:
     assert status_of(task(None)) is BarStatus.OUTSIDE_JIRA
-    gone = issue(category=StatusCategory.IN_PROGRESS, status="non più in Jira (2026-10-22)")
-    assert status_of(task(gone)) is BarStatus.OUTSIDE_JIRA
+    for status in ("no longer in Jira (2026-10-22)", "non più in Jira (2026-10-22)"):  # also the old Italian one
+        gone = issue(category=StatusCategory.IN_PROGRESS, status=status)
+        assert status_of(task(gone)) is BarStatus.OUTSIDE_JIRA
 
 
 def test_blocked_and_late_share_red_and_there_is_no_amber() -> None:

@@ -1,30 +1,33 @@
 # Changelog
 
-Formato [Keep a Changelog](https://keepachangelog.com/it/1.1.0/), versioni [SemVer](https://semver.org/lang/it/).
+Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVer](https://semver.org/).
 
-## [Non rilasciato]
+## [Unreleased]
 
-### Aggiunto
+### Added
 
-- Funzionalità 1, **creazione di uno stream** (`jira-gantt stream crea`): da una lista di ticket o da una JQL si
-  legge Jira e si scrive la prima versione `v001` del `.gan`, convalidata con `ganttproject-3.4.xsd`, con la
-  fotografia di Jira (`.export.json`) e il report (`.diff.md`). L'inizio dei task già iniziati o chiusi è la data del
-  primo passaggio a «In corso», letta dallo storico di Jira (colonna «In corso dal»). La `v001` contiene la baseline
-  «Creazione stream», con le date di partenza di tutti i task.
-- Gestione del token Jira nel Portachiavi: `jira-gantt token imposta | verifica | cancella`.
-- Client REST v2 di Jira limitato agli endpoint di lettura ammessi.
+- Feature 1, **stream creation** (`jira-gantt stream create`): from a list of tickets or a JQL, Jira is read and the
+  first `v001` version of the `.gan` is written, validated against `ganttproject-3.4.xsd`, with the Jira snapshot
+  (`.export.json`) and the report (`.diff.md`). The start of tasks already started or closed is the date of the first
+  transition to "In Progress", read from the Jira history ("In progress since" column). `v001` contains the
+  "Stream created" baseline, with the starting dates of every task.
+- Jira token management in the Keychain: `jira-gantt token set | check | delete`.
+- Jira REST v2 client limited to the allowed read endpoints.
 
-### Cambiato
+### Changed
 
-- Il colore delle barre dipende dallo **stato della issue**: verde chiusa, rosso bloccata o in ritardo, blu in corso,
-  grigio da fare. Le issue a rischio (da stimare, scadenza Jira vicina) hanno una **nota** con il motivo. Il report
-  `.diff.md` ha la legenda, le issue rosse e quelle a rischio.
-- L'URL di Jira non ha più un valore predefinito: si imposta in `JIRA_GANTT_JIRA_URL` (file `.env`). Se manca, i
-  comandi lo spiegano invece di fallire.
-- La colonna «Chiave Jira» del `.gan` si chiama ora «ID Jira» (stesso contenuto, stesso id `tpc0`). I `.gan` già
-  generati restano validi: il vecchio nome si riconosce ancora in lettura.
+- **Everything is in English**: code, documentation, CLI commands and options (`stream create`, `token set/check/delete`,
+  `--description`, `--start-date`), messages, `stream.toml` keys, `.gan` column names, notes, baselines, holiday names
+  and reports. Jira data can still be in any language. Files created before the translation keep working: Italian
+  `stream.toml` keys, column names and estimate sources are still recognised when reading.
+- Bar color depends on the **issue status**: green closed, red blocked or late, blue in progress, grey to do. Issues at
+  risk (to estimate, Jira due date close) get a **note** with the reason. The `.diff.md` report has the legend, the red
+  issues and the at-risk ones.
+- The Jira URL no longer has a default: it is set in `JIRA_GANTT_JIRA_URL` (`.env` file). If missing, commands explain
+  it instead of failing.
+- The "Chiave Jira" column of the `.gan` is now "Jira ID" (same content, same id `tpc0`).
 
-### Corretto
+### Fixed
 
-- Ricerca per chiave su Jira Data Center: nella `POST /rest/api/2/search` Data Center accetta `validateQuery` solo come
-  booleano; si invia `false` invece di `"warn"`, che dava errore 400.
+- Search by key on Jira Data Center: in `POST /rest/api/2/search` Data Center accepts `validateQuery` only as a
+  boolean; `false` is sent instead of `"warn"`, which caused a 400 error.

@@ -1,4 +1,4 @@
-"""L'ora corrente, in un solo punto: i test la sostituiscono."""
+"""The current time, in a single place: tests replace it."""
 
 from datetime import date, datetime
 from zoneinfo import ZoneInfo

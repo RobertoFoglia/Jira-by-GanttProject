@@ -11,14 +11,14 @@ def cal() -> WorkCalendar:
 
 
 def test_weekend_and_holidays_are_not_workdays(cal: WorkCalendar) -> None:
-    assert not cal.is_workday(date(2026, 10, 24))  # sabato
+    assert not cal.is_workday(date(2026, 10, 24))  # Saturday
     assert not cal.is_workday(date(2026, 12, 25))  # Natale
     assert not cal.is_workday(date(2027, 3, 29))  # Pasquetta 2027
     assert cal.is_workday(date(2026, 10, 22))
 
 
 def test_add_skips_weekend_and_holidays(cal: WorkCalendar) -> None:
-    assert cal.add(date(2026, 10, 22), 2) == date(2026, 10, 26)  # gio, ven → fine esclusiva lunedì
+    assert cal.add(date(2026, 10, 22), 2) == date(2026, 10, 26)  # Thu, Fri → exclusive end Monday
     assert cal.add(date(2026, 12, 24), 1) == date(2026, 12, 28)  # 25 Natale, 26 sabato
     assert cal.add(date(2027, 3, 26), 1) == date(2027, 3, 30)  # Pasquetta
 
@@ -35,7 +35,7 @@ def test_next_and_previous_workday(cal: WorkCalendar) -> None:
     assert cal.previous_workday(date(2026, 10, 26)) == date(2026, 10, 23)
 
 
-def test_holidays_have_italian_names(cal: WorkCalendar) -> None:
+def test_italian_holidays_have_english_names(cal: WorkCalendar) -> None:
     names = dict(cal.holidays_between(date(2026, 12, 1), date(2026, 12, 31)))
     assert date(2026, 12, 25) in names
-    assert "Natale" in names[date(2026, 12, 25)]
+    assert "Christmas" in names[date(2026, 12, 25)]

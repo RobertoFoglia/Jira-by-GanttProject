@@ -55,14 +55,14 @@ def test_unreachable_jira(client: JiraClient) -> None:
 @respx.mock
 def test_jira_error_messages_are_reported(client: JiraClient) -> None:
     respx.post(f"{JIRA_URL}/rest/api/2/search").mock(
-        return_value=httpx.Response(400, json={"errorMessages": ["Errore nella JQL"], "errors": {}})
+        return_value=httpx.Response(400, json={"errorMessages": ["Error in the JQL"], "errors": {}})
     )
-    with pytest.raises(JiraRequestError, match="Errore nella JQL"):
+    with pytest.raises(JiraRequestError, match="Error in the JQL"):
         client.search("project = ", ["summary"])
 
 
 def test_only_allowed_calls(client: JiraClient) -> None:
-    with pytest.raises(JiraRequestError, match="non ammessa"):
+    with pytest.raises(JiraRequestError, match="not allowed"):
         client._request("DELETE", "/rest/api/2/issue/A-1")
 
 

@@ -1,91 +1,91 @@
-# {{ s.stream_name }} — {{ s.version }} del {{ s.day.isoformat() }}
+# {{ s.stream_name }} — {{ s.version }} of {{ s.day.isoformat() }}
 
-Creazione dello stream `{{ s.slug }}`: prima versione del `.gan`, generata da Jira.
+Creation of stream `{{ s.slug }}`: first version of the `.gan`, generated from Jira.
 
-- **Perimetro**: {{ s.perimeter }}
-- **Partenza dei task senza date**: {{ s.start_date.isoformat() }}
-- **Issue**: {{ s.total }}, di cui {{ s.done }} chiuse (completamento 100%)
+- **Perimeter**: {{ s.perimeter }}
+- **Start of tasks without dates**: {{ s.start_date.isoformat() }}
+- **Issues**: {{ s.total }}, of which {{ s.done }} closed (100% complete)
 
-| Tipo | Issue |
+| Type | Issues |
 |---|---|
 {% for label, count in s.counts.items() %}
 | {{ label }} | {{ count }} |
 {% endfor %}
 
-## Colori delle barre
+## Bar colors
 
-| Colore | Codice | Significato |
+| Color | Code | Meaning |
 |---|---|---|
 {% for name, code, meaning in s.legend %}
 | {{ name }} | `{{ code }}` | {{ meaning }} |
 {% endfor %}
 
-| Stato | Issue |
+| Status | Issues |
 |---|---|
 {% for status, count in s.status_counts.items() %}
 | {{ status }} | {{ count }} |
 {% endfor %}
 
-## Da guardare: bloccate o in ritardo ({{ s.attention | length }})
+## To check: blocked or late ({{ s.attention | length }})
 
 {% if s.attention %}
 {% for status, key, summary in s.attention %}
 - **{{ status }}** — {{ key }} — {{ summary }}
 {% endfor %}
 {% else %}
-Nessuna issue bloccata o in ritardo.
+No blocked or late issues.
 {% endif %}
 
-## A rischio ({{ s.at_risk | length }})
+## At risk ({{ s.at_risk | length }})
 
 {% if s.at_risk %}
-Il colore resta quello dello stato; il motivo è anche nella nota del task in GanttProject.
+The color stays the status color; the reason is also in the task note in GanttProject.
 
 {% for key, summary, reasons in s.at_risk %}
 - {{ key }} — {{ summary }}: {{ reasons | join("; ") }}
 {% endfor %}
 {% else %}
-Nessuna issue a rischio.
+No issues at risk.
 {% endif %}
 
-## Da stimare ({{ s.to_estimate | length }})
+## To estimate ({{ s.to_estimate | length }})
 
 {% if s.to_estimate %}
-Senza stima su Jira: nel Gantt durano 1 giorno provvisorio e hanno «Fonte stima» = «da stimare».
+No estimate on Jira: in the Gantt they last 1 provisional day and have "Estimate source" = "to estimate".
 
 {% for key, summary in s.to_estimate %}
 - {{ key }} — {{ summary }}
 {% endfor %}
 {% else %}
-Tutte le issue aperte hanno una stima su Jira.
+All open issues have an estimate on Jira.
 {% endif %}
 
-## Dipendenze verso issue fuori dallo stream ({{ s.external_links | length }})
+## Dependencies on issues outside the stream ({{ s.external_links | length }})
 
 {% if s.external_links %}
-Non sono nel Gantt: le date dei task non le tengono in conto.
+They are not in the Gantt: task dates do not take them into account.
 
 {% for before, after in s.external_links %}
-- {{ before }} blocca {{ after }}
+- {{ before }} blocks {{ after }}
 {% endfor %}
 {% else %}
-Nessuna.
+None.
 {% endif %}
 {% if s.dropped_links %}
 
-## Dipendenze tolte per rompere un ciclo ({{ s.dropped_links | length }})
+## Dependencies dropped to break a cycle ({{ s.dropped_links | length }})
 
 {% for before, after in s.dropped_links %}
-- {{ before }} blocca {{ after }}
+- {{ before }} blocks {{ after }}
 {% endfor %}
 {% endif %}
 {% if s.warnings %}
 
-## Avvisi
+## Warnings
 
 {% for warning in s.warnings %}
 - {{ warning }}
 {% endfor %}
 {% endif %}
 
-problemi: {{ s.problems }}
+problems: {{ s.problems }}
