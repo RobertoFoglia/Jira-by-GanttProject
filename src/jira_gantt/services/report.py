@@ -6,10 +6,13 @@ from datetime import date
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
+from jira_gantt.gan.colors import LEGEND, BarStatus, bar_status, risk_reasons
 from jira_gantt.models.stream import StreamDefinition
 from jira_gantt.services.plan import Plan
 from jira_gantt.services.streams import VersionFiles
+from jira_gantt.workdays import WorkCalendar
 
+RED = (BarStatus.BLOCKED, BarStatus.LATE)
 KIND_LABELS = {"epic": "Epiche", "story": "Storie", "task": "Task", "subtask": "Sotto-task"}
 
 
@@ -28,6 +31,10 @@ class CreationSummary:
     dropped_links: list[tuple[str, str]] = field(default_factory=list)
     external_links: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    status_counts: dict[str, int] = field(default_factory=dict)
+    attention: list[tuple[str, str, str]] = field(default_factory=list)  # rosse: (stato, chiave, titolo)
+    at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (chiave, titolo, motivi)
+    legend: tuple[tuple[str, str, str], ...] = LEGEND
 
     @property
     def problems(self) -> int:
@@ -42,10 +49,13 @@ class CreationSummary:
         plan: Plan,
         warnings: list[str],
         start_date: date,
+        calendar: WorkCalendar,
     ) -> "CreationSummary":
         issues = [task.issue for task in plan.walk() if task.issue]
         by_key = {issue.key: issue for issue in issues}
         kinds = Counter(issue.kind.value for issue in issues)
+        statuses = [(bar_status(t, by_key, version.day, calendar), t.issue) for t in plan.walk() if t.issue]
+        status_counts = Counter(status for status, _ in statuses)
         return cls(
             stream_name=definition.name,
             slug=definition.slug,
@@ -60,6 +70,18 @@ class CreationSummary:
             dropped_links=[(link.before, link.after) for link in plan.report.dropped_links],
             external_links=plan.report.external_links,
             warnings=warnings,
+            status_counts={status.value: status_counts[status] for status in BarStatus if status_counts[status]},
+            attention=[
+                (status.value, issue.key, issue.summary)
+                for wanted in RED
+                for status, issue in statuses
+                if status is wanted
+            ],
+            at_risk=[
+                (task.issue.key, task.issue.summary, reasons)
+                for task in plan.walk()
+                if task.issue and (reasons := risk_reasons(task, version.day, calendar))
+            ],
         )
 
 

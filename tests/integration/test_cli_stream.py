@@ -45,6 +45,9 @@ def test_create_stream_from_tickets(settings: Settings, stream_example: FakeJira
     report = (folder / "firma-digitale-v001-2026-10-22.diff.md").read_text(encoding="utf-8")
     assert "FD-4 — Notifiche & avvisi <email>" in report
     assert report.rstrip().endswith("problemi: 0")
+    assert "Ambra" not in report
+    assert "- FD-4 — Notifiche & avvisi <email>: da stimare" in report  # sezione «A rischio»
+    assert "| completato | 1 |" in report
 
 
 @pytest.mark.usefixtures("with_token")

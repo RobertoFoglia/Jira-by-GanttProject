@@ -84,7 +84,7 @@ def create_stream(
         seed_keys=fetched.seed_keys,
         issues=list(fetched.issues.values()),
     )
-    summary = CreationSummary.of(definition, version, plan, fetched.warnings, start)
+    summary = CreationSummary.of(definition, version, plan, fetched.warnings, start, calendar)
     report = render_creation_report(summary)
 
     store.create_directory(definition)

@@ -12,6 +12,42 @@ Creazione dello stream `{{ s.slug }}`: prima versione del `.gan`, generata da Ji
 | {{ label }} | {{ count }} |
 {% endfor %}
 
+## Colori delle barre
+
+| Colore | Codice | Significato |
+|---|---|---|
+{% for name, code, meaning in s.legend %}
+| {{ name }} | `{{ code }}` | {{ meaning }} |
+{% endfor %}
+
+| Stato | Issue |
+|---|---|
+{% for status, count in s.status_counts.items() %}
+| {{ status }} | {{ count }} |
+{% endfor %}
+
+## Da guardare: bloccate o in ritardo ({{ s.attention | length }})
+
+{% if s.attention %}
+{% for status, key, summary in s.attention %}
+- **{{ status }}** — {{ key }} — {{ summary }}
+{% endfor %}
+{% else %}
+Nessuna issue bloccata o in ritardo.
+{% endif %}
+
+## A rischio ({{ s.at_risk | length }})
+
+{% if s.at_risk %}
+Il colore resta quello dello stato; il motivo è anche nella nota del task in GanttProject.
+
+{% for key, summary, reasons in s.at_risk %}
+- {{ key }} — {{ summary }}: {{ reasons | join("; ") }}
+{% endfor %}
+{% else %}
+Nessuna issue a rischio.
+{% endif %}
+
 ## Da stimare ({{ s.to_estimate | length }})
 
 {% if s.to_estimate %}
