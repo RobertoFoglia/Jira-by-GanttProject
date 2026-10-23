@@ -1,0 +1,693 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Schema XSD del file di progetto GanttProject (.gan), versione 3.4 (build 3.4.3396).
+
+  Ricavato dal sorgente al tag ganttproject-3.4.3396 di https://github.com/bardsoftware/ganttproject:
+    - lettura: biz.ganttproject.core/src/main/java/biz/ganttproject/core/io/XmlSerializer.kt
+               ganttproject/src/main/java/net/sourceforge/ganttproject/parser/TaskSerializer.kt
+               ganttproject/src/main/java/net/sourceforge/ganttproject/parser/HolidayTagHandler.java
+               ganttproject/src/main/java/net/sourceforge/ganttproject/parser/PreviousStateTasksTagHandler.java
+    - scrittura: ganttproject/src/main/java/net/sourceforge/ganttproject/io/*Saver.* (GanttXMLSaver, TaskSaver,
+               CalendarSaver, ViewSaver, ResourceSaver, AssignmentSaver, VacationSaver, HistorySaver)
+
+  Il lettore di GanttProject è tollerante (FAIL_ON_UNKNOWN_PROPERTIES=false): ignora elementi e attributi
+  sconosciuti e usa dei default per quelli mancanti. Questo schema è più severo: descrive ciò che
+  GanttProject 3.4 scrive e ciò che i file generati da questo progetto devono rispettare.
+  Dove l'ordine degli elementi è cambiato fra le versioni (es. dentro <view>), lo schema accetta qualsiasi ordine.
+
+  Nessun namespace: i file .gan non ne dichiarano.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" elementFormDefault="qualified">
+
+  <!-- ===================================================================== -->
+  <!-- Tipi semplici                                                          -->
+  <!-- ===================================================================== -->
+
+  <xs:simpleType name="GanDate">
+    <xs:annotation>
+      <xs:documentation>Data nel formato AAAA-MM-GG (GanttCalendar.toXMLString / parseXMLDate).</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:date">
+      <xs:pattern value="\d{4}-\d{2}-\d{2}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="GanDateOrEmpty">
+    <xs:union memberTypes="GanDate">
+      <xs:simpleType>
+        <xs:restriction base="xs:string">
+          <xs:length value="0"/>
+        </xs:restriction>
+      </xs:simpleType>
+    </xs:union>
+  </xs:simpleType>
+
+  <xs:simpleType name="Color">
+    <xs:annotation>
+      <xs:documentation>Colore esadecimale #RRGGBB (ColorValueParser).</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="#[0-9a-fA-F]{6}"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Percent">
+    <xs:restriction base="xs:int">
+      <xs:minInclusive value="0"/>
+      <xs:maxInclusive value="100"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="Priority">
+    <xs:annotation>
+      <xs:documentation>
+        Task.Priority (Task.java): 3=LOWEST, 0=LOW, 1=NORMAL (default, omesso in scrittura), 2=HIGH, 4=HIGHEST.
+        Un valore sconosciuto in lettura diventa NORMAL.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="0"/>
+      <xs:enumeration value="1"/>
+      <xs:enumeration value="2"/>
+      <xs:enumeration value="3"/>
+      <xs:enumeration value="4"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DependencyType">
+    <xs:annotation>
+      <xs:documentation>ConstraintType.java: 1=Start-Start, 2=Finish-Start, 3=Finish-Finish, 4=Start-Finish.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="1"/>
+      <xs:enumeration value="2"/>
+      <xs:enumeration value="3"/>
+      <xs:enumeration value="4"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DependencyHardness">
+    <xs:annotation>
+      <xs:documentation>Strong: il vincolo è rigido. Rubber: il successore può stare più avanti del minimo.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="Strong"/>
+      <xs:enumeration value="Rubber"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="PropertyKind">
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="default"/>
+      <xs:enumeration value="custom"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="PropertyValueType">
+    <xs:annotation>
+      <xs:documentation>
+        PropertyTypeEncoder.kt: text, boolean, int, double, date per le colonne custom;
+        icon è usato solo dalle colonne di default (tpd0..tpd2).
+      </xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="text"/>
+      <xs:enumeration value="boolean"/>
+      <xs:enumeration value="int"/>
+      <xs:enumeration value="double"/>
+      <xs:enumeration value="date"/>
+      <xs:enumeration value="icon"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="CalendarEventType">
+    <xs:annotation>
+      <xs:documentation>CalendarEvent.Type: HOLIDAY (default se assente), WORKING_DAY, NEUTRAL.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:enumeration value="HOLIDAY"/>
+      <xs:enumeration value="WORKING_DAY"/>
+      <xs:enumeration value="NEUTRAL"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="YearOrEmpty">
+    <xs:annotation>
+      <xs:documentation>Anno a 4 cifre; vuoto (o assente) = evento ricorrente ogni anno.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:string">
+      <xs:pattern value="(\d{4})?"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <xs:simpleType name="DayFlag">
+    <xs:annotation>
+      <xs:documentation>In default-week: 1 = giorno non lavorativo (weekend), 0 = lavorativo.</xs:documentation>
+    </xs:annotation>
+    <xs:restriction base="xs:int">
+      <xs:enumeration value="0"/>
+      <xs:enumeration value="1"/>
+    </xs:restriction>
+  </xs:simpleType>
+
+  <!-- ===================================================================== -->
+  <!-- Radice                                                                 -->
+  <!-- ===================================================================== -->
+
+  <xs:element name="project" type="ProjectType">
+    <!-- Integrità referenziale fra id dei task, risorse e colonne custom. -->
+    <xs:key name="taskIdKey">
+      <xs:selector xpath=".//task"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:keyref name="dependencyTarget" refer="taskIdKey">
+      <xs:selector xpath=".//depend"/>
+      <xs:field xpath="@id"/>
+    </xs:keyref>
+    <xs:keyref name="allocationTask" refer="taskIdKey">
+      <xs:selector xpath="allocations/allocation"/>
+      <xs:field xpath="@task-id"/>
+    </xs:keyref>
+    <xs:key name="resourceIdKey">
+      <xs:selector xpath="resources/resource"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:keyref name="allocationResource" refer="resourceIdKey">
+      <xs:selector xpath="allocations/allocation"/>
+      <xs:field xpath="@resource-id"/>
+    </xs:keyref>
+    <xs:keyref name="vacationResource" refer="resourceIdKey">
+      <xs:selector xpath="vacations/vacation"/>
+      <xs:field xpath="@resourceid"/>
+    </xs:keyref>
+    <xs:key name="taskPropertyKey">
+      <xs:selector xpath="tasks/taskproperties/taskproperty"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:keyref name="customPropertyDefinition" refer="taskPropertyKey">
+      <xs:selector xpath=".//customproperty"/>
+      <xs:field xpath="@taskproperty-id"/>
+    </xs:keyref>
+    <xs:key name="resourcePropertyKey">
+      <xs:selector xpath="resources/custom-property-definition"/>
+      <xs:field xpath="@id"/>
+    </xs:key>
+    <xs:keyref name="resourceCustomProperty" refer="resourcePropertyKey">
+      <xs:selector xpath="resources/resource/custom-property"/>
+      <xs:field xpath="@definition-id"/>
+    </xs:keyref>
+    <xs:unique name="uniqueBaselineName">
+      <xs:selector xpath="previous/previous-tasks"/>
+      <xs:field xpath="@name"/>
+    </xs:unique>
+  </xs:element>
+
+  <xs:complexType name="ProjectType">
+    <xs:annotation>
+      <xs:documentation>
+        Ordine di scrittura (GanttXMLSaver.java): description, view*, calendars, tasks, resources,
+        allocations, vacations, previous, roles*. Tutti opzionali in lettura.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="description" type="xs:string" minOccurs="0"/>
+      <xs:element name="view" type="ViewType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="calendars" type="CalendarsType" minOccurs="0"/>
+      <xs:element name="tasks" type="TasksType" minOccurs="0"/>
+      <xs:element name="resources" type="ResourcesType" minOccurs="0"/>
+      <xs:element name="allocations" type="AllocationsType" minOccurs="0"/>
+      <xs:element name="vacations" type="VacationsType" minOccurs="0"/>
+      <xs:element name="previous" type="BaselinesType" minOccurs="0"/>
+      <xs:element name="roles" type="RolesType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="name" type="xs:string" default=""/>
+    <xs:attribute name="company" type="xs:string" default=""/>
+    <xs:attribute name="webLink" type="xs:string" default=""/>
+    <xs:attribute name="view-date" type="GanDateOrEmpty"/>
+    <xs:attribute name="view-index" type="xs:int" default="0"/>
+    <xs:attribute name="gantt-divider-location" type="xs:int" default="300"/>
+    <xs:attribute name="resource-divider-location" type="xs:int" default="300"/>
+    <xs:attribute name="version" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Versione di GanttProject che ha scritto il file, es. 3.4.3396.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="locale" type="xs:string"/>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Viste (gantt-chart, resource-table)                                   -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="ViewType">
+    <xs:annotation>
+      <xs:documentation>
+        La 3.4 scrive (ViewSaver.java): field*, timeline, option*, filters.
+        ATTENZIONE: in lettura GanttProject tiene solo l'ULTIMA serie consecutiva di option:
+        le option vanno scritte tutte di seguito. Le versioni precedenti usavano un altro ordine,
+        per questo qui l'ordine è libero.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:choice minOccurs="0" maxOccurs="unbounded">
+      <xs:element name="field" type="ViewFieldType"/>
+      <xs:element name="option" type="ViewOptionType"/>
+      <xs:element name="timeline" type="xs:string">
+        <xs:annotation>
+          <xs:documentation>CDATA: id dei task mostrati nella timeline, separati da virgola.</xs:documentation>
+        </xs:annotation>
+      </xs:element>
+      <xs:element name="filters" type="FiltersType"/>
+    </xs:choice>
+    <xs:attribute name="id" type="xs:string" use="required">
+      <xs:annotation>
+        <xs:documentation>gantt-chart oppure resource-table.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="zooming-state" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Es. default:6.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="ViewFieldType">
+    <xs:annotation>
+      <xs:documentation>Colonna visibile della tabella: id = tpdN (default), tpcN (custom) o indice per le risorse.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="xs:string"/>
+    <xs:attribute name="width" type="xs:int" default="-1"/>
+    <xs:attribute name="order" type="xs:int" default="-1"/>
+  </xs:complexType>
+
+  <xs:complexType name="ViewOptionType">
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="id" type="xs:string" use="required"/>
+        <xs:attribute name="value" type="xs:string"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <xs:complexType name="FiltersType">
+    <xs:sequence>
+      <xs:element name="filter" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="simple-select" type="SimpleSelectType" minOccurs="0"/>
+          </xs:sequence>
+          <xs:attribute name="title" type="xs:string"/>
+          <xs:attribute name="description" type="xs:string"/>
+          <xs:attribute name="is-built-in" type="xs:boolean" default="false"/>
+          <xs:attribute name="is-enabled" type="xs:boolean" default="false"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="SimpleSelectType">
+    <xs:attribute name="select" type="xs:string"/>
+    <xs:attribute name="where" type="xs:string"/>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Calendario                                                             -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="CalendarsType">
+    <xs:sequence>
+      <xs:element name="day-types" type="DayTypesType" minOccurs="0"/>
+      <xs:element name="date" type="CalendarEventElementType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="base-id" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Calendario base (es. festività di un paese) se scelto nelle impostazioni.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="DayTypesType">
+    <xs:sequence>
+      <xs:element name="day-type" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="default-week" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>Settimana tipo: 1 = non lavorativo. Default GanttProject: sab e dom = 1.</xs:documentation>
+        </xs:annotation>
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string" default="1"/>
+          <xs:attribute name="name" type="xs:string" default="default"/>
+          <xs:attribute name="sun" type="DayFlag" default="0"/>
+          <xs:attribute name="mon" type="DayFlag" default="0"/>
+          <xs:attribute name="tue" type="DayFlag" default="0"/>
+          <xs:attribute name="wed" type="DayFlag" default="0"/>
+          <xs:attribute name="thu" type="DayFlag" default="0"/>
+          <xs:attribute name="fri" type="DayFlag" default="0"/>
+          <xs:attribute name="sat" type="DayFlag" default="0"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="only-show-weekends" minOccurs="0">
+        <xs:complexType>
+          <xs:attribute name="value" type="xs:boolean" default="false"/>
+        </xs:complexType>
+      </xs:element>
+      <!-- Scritti vuoti da CalendarSaver e ignorati in lettura. -->
+      <xs:element name="overriden-day-types" type="xs:anyType" minOccurs="0"/>
+      <xs:element name="days" type="xs:anyType" minOccurs="0"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="CalendarEventElementType">
+    <xs:annotation>
+      <xs:documentation>
+        Festività o giorno speciale (HolidayTagHandler.java). month è 1-12. Il testo (CDATA) è la descrizione.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:simpleContent>
+      <xs:extension base="xs:string">
+        <xs:attribute name="year" type="YearOrEmpty"/>
+        <xs:attribute name="month" use="required">
+          <xs:simpleType>
+            <xs:restriction base="xs:int">
+              <xs:minInclusive value="1"/>
+              <xs:maxInclusive value="12"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="date" use="required">
+          <xs:simpleType>
+            <xs:restriction base="xs:int">
+              <xs:minInclusive value="1"/>
+              <xs:maxInclusive value="31"/>
+            </xs:restriction>
+          </xs:simpleType>
+        </xs:attribute>
+        <xs:attribute name="type" type="CalendarEventType" default="HOLIDAY"/>
+        <xs:attribute name="color" type="Color"/>
+      </xs:extension>
+    </xs:simpleContent>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Task                                                                   -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="TasksType">
+    <xs:sequence>
+      <xs:element name="taskproperties" minOccurs="0">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="taskproperty" type="TaskPropertyType" minOccurs="0" maxOccurs="unbounded"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="task" type="TaskType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="empty-milestones" type="xs:boolean" default="true"/>
+  </xs:complexType>
+
+  <xs:complexType name="TaskPropertyType">
+    <xs:annotation>
+      <xs:documentation>
+        Definizione di colonna. Default (type="default"): tpd0 type, tpd1 priority, tpd2 info, tpd3 name,
+        tpd4 begindate, tpd5 enddate, tpd6 duration, tpd7 completion, tpd8 coordinator, tpd9 predecessorsr.
+        Custom (type="custom"): id tpcN, valuetype text|boolean|int|double|date, defaultvalue opzionale,
+        eventuale formula in simple-select (colonna calcolata).
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="simple-select" type="SimpleSelectType" minOccurs="0"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:string" use="required"/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="type" type="PropertyKind" use="required"/>
+    <xs:attribute name="valuetype" type="PropertyValueType" use="required"/>
+    <xs:attribute name="defaultvalue" type="xs:string"/>
+    <xs:anyAttribute processContents="skip">
+      <xs:annotation>
+        <xs:documentation>TaskSaver scrive anche gli attributi extra della definizione (def.attributes).</xs:documentation>
+      </xs:annotation>
+    </xs:anyAttribute>
+  </xs:complexType>
+
+  <xs:complexType name="TaskType">
+    <xs:annotation>
+      <xs:documentation>
+        Un task. La gerarchia si esprime annidando task dentro task (un task con figli è un task
+        riassuntivo). Ordine di scrittura (TaskSaver.kt): notes, depend*, customproperty*, task*.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="notes" type="xs:string" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>Note del task, in CDATA.</xs:documentation>
+        </xs:annotation>
+      </xs:element>
+      <xs:element name="depend" type="DependType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="customproperty" type="TaskCustomPropertyType" minOccurs="0" maxOccurs="unbounded"/>
+      <xs:element name="task" type="TaskType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:nonNegativeInteger" use="required">
+      <xs:annotation>
+        <xs:documentation>Identificativo numerico, univoco nel file. Lo usano depend, allocation, timeline e baseline.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="uid" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Identificativo globale (32 caratteri esadecimali). Se assente o vuoto GanttProject ne genera uno.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="color" type="Color"/>
+    <xs:attribute name="shape" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Motivo di riempimento della barra: 16 valori 0/1 separati da virgola.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="meeting" type="xs:boolean" default="false">
+      <xs:annotation>
+        <xs:documentation>true = milestone (si usa con duration="0").</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="project" type="xs:boolean" default="false">
+      <xs:annotation>
+        <xs:documentation>true = task di tipo progetto (riassuntivo con stile dedicato). Scritto solo se true.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="start" type="GanDate" use="required">
+      <xs:annotation>
+        <xs:documentation>Data di inizio AAAA-MM-GG.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="duration" type="xs:nonNegativeInteger" use="required">
+      <xs:annotation>
+        <xs:documentation>
+          Durata in giorni LAVORATIVI secondo il calendario del progetto (weekend e festività esclusi).
+          0 per le milestone. Un valore negativo in lettura diventa 1.
+        </xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="complete" type="Percent" default="0"/>
+    <xs:attribute name="thirdDate" type="GanDate">
+      <xs:annotation>
+        <xs:documentation>Data di inizio più presto (vincolo «earliest start»).</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="thirdDate-constraint" type="xs:int"/>
+    <xs:attribute name="priority" type="Priority" default="1"/>
+    <xs:attribute name="webLink" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>URL codificato con URLEncoder (UTF-8), es. http%3A%2F%2Fhost%2Fbrowse%2FPROJ-1.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="expand" type="xs:boolean" default="true"/>
+    <xs:attribute name="cost-manual-value" type="xs:decimal"/>
+    <xs:attribute name="cost-calculated" type="xs:boolean"/>
+    <xs:attribute name="fixed-start" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Legacy (versioni vecchie): "true" equivale a dipendenze Rubber.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+  </xs:complexType>
+
+  <xs:complexType name="DependType">
+    <xs:annotation>
+      <xs:documentation>
+        Dipendenza scritta DENTRO IL TASK PREDECESSORE: id è l'id del task SUCCESSORE (dipendente).
+      </xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="id" type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="type" type="DependencyType" use="required"/>
+    <xs:attribute name="difference" type="xs:int" default="0">
+      <xs:annotation>
+        <xs:documentation>Ritardo (lag) in giorni; negativo = anticipo.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="hardness" type="DependencyHardness" use="required"/>
+  </xs:complexType>
+
+  <xs:complexType name="TaskCustomPropertyType">
+    <xs:annotation>
+      <xs:documentation>Valore di una colonna custom per il task; le date in AAAA-MM-GG.</xs:documentation>
+    </xs:annotation>
+    <xs:attribute name="taskproperty-id" type="xs:string" use="required"/>
+    <xs:attribute name="value" type="xs:string"/>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Risorse, allocazioni, ferie                                           -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="ResourcesType">
+    <xs:annotation>
+      <xs:documentation>ResourceSaver.java: prima le custom-property-definition, poi le resource.</xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="custom-property-definition" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string" use="required"/>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+          <xs:attribute name="type" type="xs:string" use="required"/>
+          <xs:attribute name="default-value" type="xs:string"/>
+          <xs:anyAttribute processContents="skip"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="resource" type="ResourceType" minOccurs="0" maxOccurs="unbounded"/>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="ResourceType">
+    <xs:sequence>
+      <xs:element name="rate" minOccurs="0">
+        <xs:annotation>
+          <xs:documentation>Tariffa giornaliera standard (name="standard").</xs:documentation>
+        </xs:annotation>
+        <xs:complexType>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+          <xs:attribute name="value" type="xs:decimal" use="required"/>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="custom-property" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="definition-id" type="xs:string" use="required"/>
+          <xs:attribute name="value" type="xs:string"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="id" type="xs:nonNegativeInteger" use="required"/>
+    <xs:attribute name="name" type="xs:string" use="required"/>
+    <xs:attribute name="function" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Ruolo predefinito: "Default:N" (ruoli di sistema) oppure l'id di un ruolo in roles.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="contacts" type="xs:string">
+      <xs:annotation>
+        <xs:documentation>Email.</xs:documentation>
+      </xs:annotation>
+    </xs:attribute>
+    <xs:attribute name="phone" type="xs:string"/>
+  </xs:complexType>
+
+  <xs:complexType name="AllocationsType">
+    <xs:sequence>
+      <xs:element name="allocation" minOccurs="0" maxOccurs="unbounded">
+        <xs:annotation>
+          <xs:documentation>Assegnazione di una risorsa a un task.</xs:documentation>
+        </xs:annotation>
+        <xs:complexType>
+          <xs:attribute name="task-id" type="xs:nonNegativeInteger" use="required"/>
+          <xs:attribute name="resource-id" type="xs:nonNegativeInteger" use="required"/>
+          <xs:attribute name="function" type="xs:string">
+            <xs:annotation>
+              <xs:documentation>Ruolo nell'assegnazione, come resource/@function.</xs:documentation>
+            </xs:annotation>
+          </xs:attribute>
+          <xs:attribute name="responsible" type="xs:boolean" default="false">
+            <xs:annotation>
+              <xs:documentation>true = coordinatore del task (colonna «coordinator»).</xs:documentation>
+            </xs:annotation>
+          </xs:attribute>
+          <xs:attribute name="load" type="xs:float" default="0">
+            <xs:annotation>
+              <xs:documentation>Carico in percentuale, es. 100.0.</xs:documentation>
+            </xs:annotation>
+          </xs:attribute>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:complexType name="VacationsType">
+    <xs:sequence>
+      <xs:element name="vacation" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="start" type="GanDate" use="required"/>
+          <xs:attribute name="end" type="GanDate" use="required"/>
+          <xs:attribute name="resourceid" type="xs:nonNegativeInteger" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Baseline                                                               -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="BaselinesType">
+    <xs:annotation>
+      <xs:documentation>
+        Baseline del progetto (HistorySaver.java). Ogni previous-tasks è una baseline con nome;
+        i previous-task si legano ai task per id: gli id devono restare stabili fra le versioni del file.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="previous-tasks" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="previous-task" minOccurs="0" maxOccurs="unbounded">
+              <xs:complexType>
+                <xs:attribute name="id" type="xs:nonNegativeInteger" use="required"/>
+                <xs:attribute name="start" type="GanDate" use="required"/>
+                <xs:attribute name="duration" type="xs:nonNegativeInteger" use="required"/>
+                <xs:attribute name="meeting" type="xs:boolean" default="false"/>
+                <xs:attribute name="super" type="xs:boolean" default="false">
+                  <xs:annotation>
+                    <xs:documentation>true se il task aveva figli (riassuntivo).</xs:documentation>
+                  </xs:annotation>
+                </xs:attribute>
+              </xs:complexType>
+            </xs:element>
+          </xs:sequence>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <!-- ===================================================================== -->
+  <!-- Ruoli                                                                  -->
+  <!-- ===================================================================== -->
+
+  <xs:complexType name="RolesType">
+    <xs:annotation>
+      <xs:documentation>
+        Due forme (GanttXMLSaver.saveRoles): un elemento vuoto con roleset-name per ogni insieme di ruoli
+        di sistema abilitato (es. «Default»), e un elemento con i ruoli definiti dall'utente.
+      </xs:documentation>
+    </xs:annotation>
+    <xs:sequence>
+      <xs:element name="role" minOccurs="0" maxOccurs="unbounded">
+        <xs:complexType>
+          <xs:attribute name="id" type="xs:string" use="required"/>
+          <xs:attribute name="name" type="xs:string" use="required"/>
+        </xs:complexType>
+      </xs:element>
+    </xs:sequence>
+    <xs:attribute name="roleset-name" type="xs:string"/>
+  </xs:complexType>
+
+</xs:schema>

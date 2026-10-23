@@ -1,0 +1,55 @@
+# {{ s.stream_name }} — {{ s.version }} del {{ s.day.isoformat() }}
+
+Creazione dello stream `{{ s.slug }}`: prima versione del `.gan`, generata da Jira.
+
+- **Perimetro**: {{ s.perimeter }}
+- **Partenza dei task senza date**: {{ s.start_date.isoformat() }}
+- **Issue**: {{ s.total }}, di cui {{ s.done }} chiuse (completamento 100%)
+
+| Tipo | Issue |
+|---|---|
+{% for label, count in s.counts.items() %}
+| {{ label }} | {{ count }} |
+{% endfor %}
+
+## Da stimare ({{ s.to_estimate | length }})
+
+{% if s.to_estimate %}
+Senza stima su Jira: nel Gantt durano 1 giorno provvisorio e hanno «Fonte stima» = «da stimare».
+
+{% for key, summary in s.to_estimate %}
+- {{ key }} — {{ summary }}
+{% endfor %}
+{% else %}
+Tutte le issue aperte hanno una stima su Jira.
+{% endif %}
+
+## Dipendenze verso issue fuori dallo stream ({{ s.external_links | length }})
+
+{% if s.external_links %}
+Non sono nel Gantt: le date dei task non le tengono in conto.
+
+{% for before, after in s.external_links %}
+- {{ before }} blocca {{ after }}
+{% endfor %}
+{% else %}
+Nessuna.
+{% endif %}
+{% if s.dropped_links %}
+
+## Dipendenze tolte per rompere un ciclo ({{ s.dropped_links | length }})
+
+{% for before, after in s.dropped_links %}
+- {{ before }} blocca {{ after }}
+{% endfor %}
+{% endif %}
+{% if s.warnings %}
+
+## Avvisi
+
+{% for warning in s.warnings %}
+- {{ warning }}
+{% endfor %}
+{% endif %}
+
+problemi: {{ s.problems }}

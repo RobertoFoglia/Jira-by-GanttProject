@@ -1,0 +1,88 @@
+from datetime import date
+
+import pytest
+
+from jira_gantt.services.plan import NO_EPIC_GROUP, EstimateSource, Link, build_plan
+from jira_gantt.workdays import WorkCalendar
+from tests.conftest import FakeJira, raw_issue
+from tests.conftest import mapped_issues as issues_of
+
+START = date(2026, 10, 22)  # giovedì
+
+
+@pytest.fixture
+def cal() -> WorkCalendar:
+    return WorkCalendar()
+
+
+def test_example_stream_schedule(stream_example: FakeJira, cal: WorkCalendar) -> None:
+    plan = build_plan(issues_of(stream_example), START, cal, hours_per_day=8)
+    tasks = plan.by_key()
+
+    assert [r.key for r in plan.roots] == ["FD-1"]
+    assert [c.key for c in tasks["FD-1"].children] == ["FD-2", "FD-3", "FD-4"]
+    # in corso dal 15/10: 5 giorni già trascorsi fino alla partenza (22/10) + 2 di stima rimanente
+    assert (tasks["FD-21"].start, tasks["FD-21"].duration) == (date(2026, 10, 15), 7)
+    # chiuso: dal passaggio a «In corso» (19/10) alla risoluzione (20/10)
+    assert (tasks["FD-22"].start, tasks["FD-22"].duration) == (date(2026, 10, 19), 2)
+    # FD-2 blocca FD-3: FD-3 parte dopo l'ultima foglia di FD-2 (fine esclusiva lunedì 26)
+    assert (tasks["FD-3"].start, tasks["FD-3"].duration) == (date(2026, 10, 26), 3)
+    # senza stima: 1 giorno provvisorio, da stimare
+    assert (tasks["FD-4"].start, tasks["FD-4"].duration) == (START, 1)
+    assert tasks["FD-4"].estimate_source == EstimateSource.TO_ESTIMATE
+    assert plan.report.to_estimate == ["FD-4"]
+    # riassuntivi: coprono i figli
+    assert (tasks["FD-2"].start, tasks["FD-2"].duration) == (date(2026, 10, 15), 7)
+    assert (tasks["FD-1"].start, tasks["FD-1"].duration) == (date(2026, 10, 15), 10)
+    assert plan.report.links == [Link("FD-2", "FD-3")]
+
+
+def test_in_progress_without_history_is_scheduled_like_todo(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(raw_issue("T-1", "Task", category="indeterminate", remaining_h=16))
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert (task.start, task.duration) == (START, 2)
+
+
+def test_done_without_history_uses_logged_time(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(raw_issue("T-1", "Task", category="done", spent_h=24, resolved="2026-10-21"))
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert (task.start, task.duration) == (date(2026, 10, 19), 3)  # lun-mer, risolto mercoledì 21
+
+
+def test_in_progress_task_is_not_moved_by_dependencies(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue("T-1", "Task", remaining_h=40, blocks=["T-2"]),
+        raw_issue("T-2", "Task", category="indeterminate", started="2026-10-20", remaining_h=8),
+    )
+    tasks = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()
+    assert tasks["T-2"].start == date(2026, 10, 20)  # è già iniziato: il fatto vince sulla dipendenza
+    assert tasks["T-1"].start == START
+
+
+def test_cycle_is_broken_and_reported(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue("C-1", "Task", remaining_h=8, blocks=["C-2"]),
+        raw_issue("C-2", "Task", remaining_h=8, blocks=["C-1"]),
+    )
+    plan = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8)
+    assert len(plan.report.dropped_links) == 1
+    assert len(plan.report.links) == 1
+    tasks = plan.by_key()
+    first, second = sorted([tasks["C-1"], tasks["C-2"]], key=lambda t: t.start or START)
+    assert second.start == cal.add(first.start or START, 1)
+
+
+def test_issues_without_epic_are_grouped_when_epics_exist(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(raw_issue("E-1", "Epic"), raw_issue("E-2", "Story", epic="E-1"), raw_issue("T-1", "Task"))
+    plan = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8)
+    assert [r.name for r in plan.roots] == ["Titolo E-1", NO_EPIC_GROUP]
+    assert plan.roots[1].children[0].key == "T-1"
+
+
+def test_link_to_issue_outside_stream_is_external(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    issue = raw_issue("T-1", "Task")
+    issue["fields"]["issuelinks"] = [{"type": {"name": "Blocks"}, "inwardIssue": {"key": "ALTRO-7"}}]
+    fake_jira.add(issue)
+    plan = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8)
+    assert plan.report.external_links == [("ALTRO-7", "T-1")]
+    assert plan.report.links == []

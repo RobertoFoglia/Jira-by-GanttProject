@@ -1,0 +1,253 @@
+"""Dalle issue di Jira al piano del Gantt: gerarchia, durate e date.
+
+Regole (vedi CLAUDE.md, «Decisioni prese»):
+- gerarchia: epica → storia/task → sotto-task; se ci sono epiche, le issue senza epica vanno nel gruppo «Senza epica»;
+- durata delle foglie aperte: stima rimanente, poi originale; senza stima 1 giorno provvisorio, «da stimare»;
+- foglie chiuse: finiscono alla data di risoluzione; iniziano al primo passaggio a «In corso», oppure la durata viene
+  dal tempo registrato, poi dalla stima originale, poi 1;
+- foglie in corso: iniziano al primo passaggio a «In corso» e finiscono alla partenza più la stima rimanente;
+- foglie da fare (e in corso senza storico): partono dalla data di partenza o dopo i loro predecessori
+  (link «blocks», fine-inizio);
+- i task riassuntivi coprono i figli.
+"""
+
+import math
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from datetime import date
+from graphlib import CycleError, TopologicalSorter
+
+from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
+from jira_gantt.workdays import WorkCalendar
+
+NO_EPIC_GROUP = "Senza epica"
+
+
+class EstimateSource:
+    JIRA = "jira"
+    TO_ESTIMATE = "da stimare"
+    SUMMARY = "riassunto"
+
+
+@dataclass
+class PlanTask:
+    name: str
+    issue: JiraIssue | None = None
+    children: list["PlanTask"] = field(default_factory=list)
+    start: date | None = None
+    duration: int = 0
+    estimate_source: str = ""
+    jira_estimate_days: int | None = None
+
+    @property
+    def key(self) -> str | None:
+        return self.issue.key if self.issue else None
+
+    @property
+    def is_summary(self) -> bool:
+        return bool(self.children)
+
+    def walk(self) -> Iterator["PlanTask"]:
+        yield self
+        for child in self.children:
+            yield from child.walk()
+
+    def leaves(self) -> Iterator["PlanTask"]:
+        if not self.children:
+            yield self
+        for child in self.children:
+            yield from child.leaves()
+
+
+@dataclass(frozen=True)
+class Link:
+    """Dipendenza fine-inizio: `before` blocca `after`."""
+
+    before: str
+    after: str
+
+
+@dataclass
+class PlanReport:
+    links: list[Link] = field(default_factory=list)
+    dropped_links: list[Link] = field(default_factory=list)
+    external_links: list[tuple[str, str]] = field(default_factory=list)
+    to_estimate: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Plan:
+    roots: list[PlanTask]
+    report: PlanReport
+
+    def walk(self) -> Iterator[PlanTask]:
+        for root in self.roots:
+            yield from root.walk()
+
+    def by_key(self) -> dict[str, PlanTask]:
+        return {task.key: task for task in self.walk() if task.key}
+
+
+def build_plan(issues: dict[str, JiraIssue], start_date: date, calendar: WorkCalendar, hours_per_day: int) -> Plan:
+    roots = build_tree(issues)
+    plan = Plan(roots, PlanReport())
+    _collect_links(plan, issues)
+    _schedule(plan, start_date, calendar, hours_per_day)
+    return plan
+
+
+def build_tree(issues: dict[str, JiraIssue]) -> list[PlanTask]:
+    nodes = {key: PlanTask(name=issue.summary, issue=issue) for key, issue in issues.items()}
+    roots: list[PlanTask] = []
+    for key, issue in issues.items():
+        parent = _parent_key(issue, issues)
+        if parent:
+            nodes[parent].children.append(nodes[key])
+        else:
+            roots.append(nodes[key])
+    epics = [r for r in roots if r.issue and r.issue.kind is IssueKind.EPIC]
+    orphans = [r for r in roots if not (r.issue and r.issue.kind is IssueKind.EPIC)]
+    if epics and orphans:
+        return [*epics, PlanTask(name=NO_EPIC_GROUP, children=orphans)]
+    return roots
+
+
+def _parent_key(issue: JiraIssue, issues: dict[str, JiraIssue]) -> str | None:
+    if issue.kind is IssueKind.EPIC:
+        return None
+    if issue.kind is IssueKind.SUBTASK and issue.parent_key in issues:
+        return issue.parent_key
+    if issue.epic_key in issues:
+        return issue.epic_key
+    return None
+
+
+def _collect_links(plan: Plan, issues: dict[str, JiraIssue]) -> None:
+    seen: set[Link] = set()
+    for issue in issues.values():
+        pairs = [(issue.key, other) for other in issue.blocks] + [(other, issue.key) for other in issue.blocked_by]
+        for before, after in pairs:
+            if before in issues and after in issues and before != after:
+                link = Link(before, after)
+                if link not in seen:
+                    seen.add(link)
+                    plan.report.links.append(link)
+            elif before not in issues:
+                plan.report.external_links.append((before, after))
+
+
+def _leaf_duration(issue: JiraIssue, hours_per_day: int) -> tuple[int, str, int | None]:
+    """(giorni, fonte, stima Jira in giorni)."""
+    if issue.is_done:
+        seconds = issue.time_spent_s or issue.original_estimate_s
+    else:
+        seconds = issue.remaining_estimate_s or issue.original_estimate_s
+    if seconds:
+        days = max(1, math.ceil(seconds / (hours_per_day * 3600)))
+        return days, EstimateSource.JIRA, days
+    if issue.is_done:
+        return 1, EstimateSource.JIRA, None
+    return 1, EstimateSource.TO_ESTIMATE, None
+
+
+def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_day: int) -> None:
+    by_key = plan.by_key()
+    leaves = [leaf for root in plan.roots for leaf in root.leaves()]
+    for leaf in leaves:
+        if leaf.issue is None:  # gruppo vuoto: non capita, ma resta valido
+            leaf.duration, leaf.estimate_source = 1, EstimateSource.TO_ESTIMATE
+            continue
+        leaf.duration, leaf.estimate_source, leaf.jira_estimate_days = _leaf_duration(leaf.issue, hours_per_day)
+        if leaf.estimate_source == EstimateSource.TO_ESTIMATE:
+            plan.report.to_estimate.append(leaf.issue.key)
+
+    origin_start = calendar.next_workday(start_date)
+    for leaf in leaves:
+        if leaf.issue is not None:
+            _place_started(leaf, leaf.issue, origin_start, calendar)
+
+    predecessors = _leaf_predecessors(plan, by_key)
+    ends: dict[int, date] = {id(leaf): calendar.add(leaf.start, leaf.duration) for leaf in leaves if leaf.start}
+    for leaf in _topological(leaves, predecessors, plan):
+        if leaf.start is not None:
+            continue
+        earliest = max([origin_start, *(ends[id(p)] for p in predecessors.get(id(leaf), []))])
+        leaf.start = calendar.next_workday(earliest)
+        ends[id(leaf)] = calendar.add(leaf.start, leaf.duration)
+
+    for root in plan.roots:
+        _summarize(root, calendar)
+
+
+def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
+    """Le foglie già iniziate o chiuse stanno dove dice Jira: le dipendenze non le spostano.
+
+    - chiusa: finisce il giorno della risoluzione; inizia al passaggio a «In corso» se c'è, altrimenti la durata
+      viene dal tempo registrato;
+    - in corso, con passaggio a «In corso» noto: inizia quel giorno e dura fino alla partenza più la stima rimanente.
+    Le foglie da fare restano senza data: le piazza l'ordine topologico.
+    """
+    started = calendar.next_workday(issue.started_at) if issue.started_at else None
+    if issue.is_done:
+        resolved = issue.resolution_date or origin_start
+        last_day = resolved if calendar.is_workday(resolved) else calendar.previous_workday(resolved)
+        end = calendar.add(last_day, 1)
+        if started is not None and started < end:
+            leaf.start, leaf.duration = started, calendar.count(started, end)
+        else:
+            leaf.start = calendar.subtract(end, leaf.duration)
+    elif started is not None and issue.status_category is StatusCategory.IN_PROGRESS:
+        leaf.start = started
+        leaf.duration += calendar.count(started, max(origin_start, started))
+
+
+def _leaf_predecessors(plan: Plan, by_key: dict[str, PlanTask]) -> dict[int, list[PlanTask]]:
+    """Le dipendenze fra issue, espanse sulle foglie: se A blocca B, ogni foglia di A precede ogni foglia di B."""
+    predecessors: dict[int, list[PlanTask]] = {}
+    for link in plan.report.links:
+        before_leaves = list(by_key[link.before].leaves())
+        after_leaves = list(by_key[link.after].leaves())
+        for after in after_leaves:
+            for before in before_leaves:
+                if before is not after:
+                    predecessors.setdefault(id(after), []).append(before)
+    return predecessors
+
+
+def _topological(leaves: list[PlanTask], predecessors: dict[int, list[PlanTask]], plan: Plan) -> list[PlanTask]:
+    """Ordine topologico delle foglie. Un ciclo si rompe togliendo un link, che finisce nel report."""
+    by_id = {id(leaf): leaf for leaf in leaves}
+    while True:
+        graph = {id(leaf): {id(p) for p in predecessors.get(id(leaf), [])} for leaf in leaves}
+        try:
+            return [by_id[node] for node in TopologicalSorter(graph).static_order()]
+        except CycleError as error:
+            cycle: list[int] = error.args[1]
+            _drop_link_between(by_id[cycle[0]], by_id[cycle[1]], plan, predecessors)
+
+
+def _drop_link_between(first: PlanTask, second: PlanTask, plan: Plan, predecessors: dict[int, list[PlanTask]]) -> None:
+    """Toglie il link che produce l'arco `first` → `second` (first precede second nel ciclo)."""
+    by_key = plan.by_key()
+    for link in plan.report.links:
+        before = {id(leaf) for leaf in by_key[link.before].leaves()}
+        after = {id(leaf) for leaf in by_key[link.after].leaves()}
+        if id(first) in before and id(second) in after:
+            plan.report.links.remove(link)
+            plan.report.dropped_links.append(link)
+            predecessors.clear()
+            predecessors.update(_leaf_predecessors(plan, by_key))
+            return
+    raise RuntimeError("ciclo di dipendenze senza un link da togliere")  # pragma: no cover
+
+
+def _summarize(task: PlanTask, calendar: WorkCalendar) -> None:
+    if not task.children:
+        return
+    for child in task.children:
+        _summarize(child, calendar)
+    starts = [c.start for c in task.children if c.start]
+    ends = [calendar.add(c.start, c.duration) for c in task.children if c.start]
+    task.start = min(starts)
+    task.duration = calendar.count(task.start, max(ends))
+    task.estimate_source = EstimateSource.SUMMARY
