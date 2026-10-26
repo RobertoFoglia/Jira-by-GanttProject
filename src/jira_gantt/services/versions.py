@@ -6,6 +6,7 @@ A rollback never deletes anything: it adds a new version identical to an older o
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from jira_gantt.gan.assignment import assignee_of
 from jira_gantt.gan.builder import CREATION_BASELINE
 from jira_gantt.gan.reader import GanFile, read_gan
 from jira_gantt.models.version import Origin, PlannedTask, VersionRecord
@@ -35,9 +36,11 @@ class VersionInfo:
 
 
 def planning_state(gan: GanFile) -> dict[str, PlannedTask]:
-    """Start, duration and completion of every task linked to Jira."""
+    """Start, duration, completion and assignee of every task linked to Jira."""
     return {
-        key: PlannedTask(start=task.start, duration=task.duration, complete=task.complete)
+        key: PlannedTask(
+            start=task.start, duration=task.duration, complete=task.complete, assignee=assignee_of(gan, task)
+        )
         for key, task in gan.by_key().items()
     }
 
@@ -69,7 +72,10 @@ def planning_changes(current: dict[str, PlannedTask], base: dict[str, PlannedTas
         before = base.get(key)
         if before is None:
             continue
-        for field in ("start", "duration", "complete"):
+        fields = ["start", "duration", "complete"]
+        if "assignee" in before.model_fields_set:  # records written before assignees were tracked have none
+            fields.append("assignee")
+        for field in fields:
             old, new = getattr(before, field), getattr(now, field)
             if old != new:
                 changes.append(PlanningChange(key, field, str(old), str(new)))

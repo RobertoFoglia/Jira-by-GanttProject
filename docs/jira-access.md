@@ -28,6 +28,7 @@ language where a name is unavoidable.
    | end: last working day (in GanttProject the end is exclusive) | Due date and Target end |
    | working days (sum of the segments) × (100 − % complete) / 100 × 8h, only for issues without child issues | `remainingEstimate` |
    | working days × 8h, only if empty on Jira | `originalEstimate` |
+   | resource allocated to the work of the issue (Jira display name), when different | `assignee`, resolved among the users assignable to the issue; unknown or ambiguous names are skipped, a task without resources never unassigns |
 
    Stories with sub-tasks get dates only, because Jira sums the sub-task estimates. Issues still "to estimate" with
    the provisional duration are skipped: estimates are never invented. Values changed on Jira after the last pull are
@@ -38,7 +39,7 @@ language where a name is unavoidable.
 
 | Write endpoint | Allowed body |
 |---|---|
-| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "<Target start>": "…", "<Target end>": "…", "<Start Date>": "…", "timetracking": {"remainingEstimate": "<n>h", "originalEstimate": "<n>h"}}}`, each only when it changes; `originalEstimate` only if empty on Jira |
+| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "<Target start>": "…", "<Target end>": "…", "<Start Date>": "…", "timetracking": {"remainingEstimate": "<n>h", "originalEstimate": "<n>h"}, "assignee": {"name": "<username>"}}}`, each only when it changes; `originalEstimate` only if empty on Jira |
 
 | Read endpoint | Why |
 |---|---|
@@ -46,6 +47,7 @@ language where a name is unavoidable.
 | `GET/POST /rest/api/2/search` | JQL: epics, stories and tasks, sub-tasks; `maxResults` 50 with `startAt`. In the POST body Data Center accepts `validateQuery` only as a boolean: `false` for lenient searches by key |
 | `GET /rest/api/2/field` | ids of "Story Points", "Epic Link", "Flagged", "Target start", "Target end", "Start Date" in this instance |
 | `GET /rest/api/2/status` | statuses with their category: which ones are "In Progress" |
+| `GET /rest/api/2/user/assignable/search` | users assignable to an issue: the Jira username of a resource of the Gantt, on push |
 | `GET /rest/api/2/project/{key}` | issue types of the project (Epic, Story, Task, Sub-task) |
 
 - **Requested fields, only these**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee,

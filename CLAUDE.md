@@ -85,6 +85,7 @@ dependencies, task names and manual tasks. Therefore:
 | Suspensions | periods in a suspended status (from the history: from entering it to the next transition) split the issue into **segments**: the issue task becomes a summary of "<key> part 1", "part 2"…, without a Jira ID but with the "Segment of" column, linked finish-to-start with a lag equal to the pause, so the pause stays empty. An open suspension lasts until the start date of the run, then the remaining work resumes. Segments have the status color of the issue (not lateness); allocations go on the segments; the note lists "Suspended since …" or "Suspended … → …". They belong to the application: every pull rewrites them, reusing their ids |
 | Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
 | Push (`.gan` → Jira) | for tasks with a "Jira ID" whose issue is not ready, released or discarded: start → **Target start** and **Start Date**; end (last working day) → **Due date** and **Target end**; for issues without child issues, **remaining estimate = working days (sum of the segments) × (100 − % complete) / 100 × 8h**, original estimate = working days × 8h only if empty on Jira. Stories with sub-tasks get dates only (Jira sums the sub-task estimates). Only values different from the current ones on Jira are written. Issues still "to estimate" with the provisional duration are skipped (estimates are never invented) |
+| Assignee | in the Gantt the assignee of an issue is the **resource allocated** to its work (the task, or its segments; the responsible one first), named with the Jira display name; the "Assignee" column is information only. **Pull**: the allocation follows the Jira assignee, unless changed in the Gantt and not pushed (then the pull stops, or keeps it with `--merge`). **Push**: a different resource becomes the Jira assignee, resolved among the users assignable to the issue (`GET /user/assignable/search`); an unknown or ambiguous name is skipped; a task without resources never unassigns; stories with sub-tasks have no assignee of their own |
 | Manual tasks (no key) | they stay only in the Gantt; the push does not create issues |
 | Conflicts on push | **the `.gan` wins**, even if the issue changed on Jira after the last pull; preview and log mark the overwritten values |
 
@@ -229,8 +230,8 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
 # Rules
 
 - **Jira is read to generate the `.gan` and written only by the push**, and only due date, Target start/end, Start
-  Date and estimates of issues already in the `.gan`. No other write: no new issues, no summary, status, assignee, links, comments, transitions or
-  attachments. Only the endpoints and fields listed in "Jira access".
+  Date, estimates and assignee of issues already in the `.gan`. No other write: no new issues, no summary, status,
+  links, comments, transitions or attachments. Only the endpoints and fields listed in "Jira access".
 - **The push always has two steps**: first the preview, without writes (`jira-gantt push <slug>`), then applying it
   only with `--apply`, after the user's confirmation. Every application leaves a log
   `streams/<slug>/push-YYYY-MM-DD-vNNN.md` (issue, field, Jira value before, value written) and the planning written
@@ -287,11 +288,14 @@ The project calls Jira **itself**, with its own REST client.
     - `GET /rest/api/2/field`: ids of the instance's "Story Points", "Epic Link", "Flagged", "Target start",
       "Target end" (by schema, Advanced Roadmaps) and "Start Date" fields;
     - `GET /rest/api/2/status`: statuses with their category, to recognise "In Progress";
+    - `GET /rest/api/2/user/assignable/search`: users assignable to an issue, to resolve a resource name of the Gantt
+      on push;
     - `GET /rest/api/2/project/{key}`: issue types.
   - **Only write**: `PUT /rest/api/2/issue/{key}` (`JiraClient.update_planning`), with the body limited to `duedate`,
-    the Target start, Target end and Start Date custom fields and `timetracking` (`remainingEstimate`, plus
-    `originalEstimate` only if empty on Jira). The client builds the body itself and rejects any other field or path. Estimates are written in **hours** (days × 8h), so they do not depend on how many hours
-    "1d" is worth in Jira.
+    the Target start, Target end and Start Date custom fields, `timetracking` (`remainingEstimate`, plus
+    `originalEstimate` only if empty on Jira) and `assignee` (`{"name": <username>}`). The client builds the body
+    itself and rejects any other field or path. Estimates are written in **hours** (days × 8h), so they do not depend
+    on how many hours "1d" is worth in Jira.
 - **Push mapping**:
   - the due date is the **last working day** of the task: in GanttProject the end is exclusive, so one working day is
     subtracted;

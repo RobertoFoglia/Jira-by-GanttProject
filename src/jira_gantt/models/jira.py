@@ -59,7 +59,8 @@ class JiraIssue(BaseModel):
     status: str
     status_category: StatusCategory
     priority: str | None = None
-    assignee: str | None = None
+    assignee: str | None = Field(default=None, description="Display name, as shown in the Gantt resources.")
+    assignee_username: str | None = Field(default=None, description="Jira username, used to assign on push.")
     parent_key: str | None = Field(default=None, description="Parent story or task of a sub-task.")
     epic_key: str | None = Field(default=None, description="Epic of a story or a task.")
     due_date: date | None = None

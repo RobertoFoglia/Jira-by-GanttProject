@@ -20,6 +20,7 @@ class PlannedTask(BaseModel):
     start: date
     duration: int
     complete: int
+    assignee: str | None = Field(default=None, description="Resource allocated in the Gantt (Jira display name).")
 
 
 class VersionRecord(BaseModel):

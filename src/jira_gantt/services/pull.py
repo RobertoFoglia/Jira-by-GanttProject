@@ -18,7 +18,8 @@ from lxml import etree
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, columns, notes, validate
-from jira_gantt.gan.builder import DEFAULT_ROLE, GanDocument, week_baseline
+from jira_gantt.gan.assignment import assignee_of, set_assignee
+from jira_gantt.gan.builder import GanDocument, week_baseline
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
     FLAG_NOTE_TITLE,
@@ -74,6 +75,7 @@ class PullSummary:
     renamed: list[tuple[str, str, str]] = field(default_factory=list)
     moved: list[tuple[str, str, str]] = field(default_factory=list)  # key, before, after
     status_changes: list[tuple[str, str, str]] = field(default_factory=list)
+    assignee_changes: list[tuple[str, str, str]] = field(default_factory=list)
     gone: list[tuple[str, str]] = field(default_factory=list)
     rekeyed: list[tuple[str, str]] = field(default_factory=list)
     divergences: list[tuple[str, str]] = field(default_factory=list)
@@ -195,6 +197,8 @@ class _Updater:
             else:
                 self._mark_gone(client, task, key)
         self._add_new(set(tasks_by_key))
+        self._assignees(kept, set(tasks_by_key))
+        _drop_dangling_allocations(self.gan)
         _summarize(self.gan, self.calendar)
         self._final_colors_and_notes()
         week = week_baseline(self.today)
@@ -300,7 +304,6 @@ class _Updater:
             target = self._target(parents.get(id(planned)), elements, tasks_element)
             next_id = self._write(target, planned, next_id, elements, added, existing)
         self._links(elements, added)
-        self._allocations(elements, added)
 
     def _target(
         self, parent: PlanTask | None, elements: dict[str, etree._Element], tasks_element: etree._Element
@@ -348,35 +351,18 @@ class _Updater:
             if (link.before in added or link.after in added) and link.before in elements and link.after in elements:
                 add_dependency(elements[link.before], int(elements[link.after].get("id", "0")))
 
-    def _allocations(self, elements: dict[str, etree._Element], added: set[str]) -> None:
-        project = self.gan.project
-        resources = project.find("resources")
-        allocations = project.find("allocations")
-        if resources is None or allocations is None:
-            return
-        by_name = {r.get("name"): r.get("id", "") for r in resources.findall("resource")}
-        for key in added:
-            planned = self.planned[key]
-            assignee = planned.issue.assignee if planned.issue else None
-            if planned.is_summary or not assignee:
+    def _assignees(self, kept: set[tuple[str, str]], existing: set[str]) -> None:
+        """The resource allocated to an issue follows the Jira assignee, unless changed in the Gantt and not pushed."""
+        self.gan = parse_tree(self.gan.tree)
+        for key, task in self.gan.by_key().items():
+            issue = self.issues.get(key)
+            if issue is None or (key, "assignee") in kept:
                 continue
-            if assignee not in by_name:
-                new_id = str(max((int(i) for i in by_name.values() if i.isdigit()), default=-1) + 1)
-                etree.SubElement(
-                    resources, "resource", id=new_id, name=assignee, function=DEFAULT_ROLE, contacts="", phone=""
-                )
-                by_name[assignee] = new_id
-            etree.SubElement(
-                allocations,
-                "allocation",
-                attrib={
-                    "task-id": elements[key].get("id", "0"),
-                    "resource-id": by_name[assignee],
-                    "function": DEFAULT_ROLE,
-                    "responsible": "true",
-                    "load": "100.0",
-                },
-            )
+            current = assignee_of(self.gan, task)
+            if current != issue.assignee:
+                set_assignee(self.gan, task, issue.assignee)
+                if key in existing:
+                    self.summary.assignee_changes.append((key, current or "-", issue.assignee or "-"))
 
     # -- colors, notes ---------------------------------------------------------------------------------
 
@@ -410,6 +396,15 @@ class _Updater:
                 self.summary.red.append((status.value, key, issue.summary))
             if reasons := risk_reasons(proxy, self.today, self.calendar):
                 self.summary.at_risk.append((key, issue.summary, reasons))
+
+
+def _drop_dangling_allocations(gan: GanFile) -> None:
+    """Allocations of tasks that no longer exist (e.g. segments rewritten by the pull)."""
+    ids = {str(task.id) for task in parse_tree(gan.tree).tasks()}
+    allocations = gan.project.find("allocations")
+    for allocation in list(allocations if allocations is not None else []):
+        if allocation.get("task-id") not in ids:
+            allocations.remove(allocation)  # type: ignore[union-attr]
 
 
 def _facts_decide_dates(issue: JiraIssue) -> bool:

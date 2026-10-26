@@ -7,6 +7,9 @@
    - only for issues without child issues: remaining estimate = working days × (100 − % complete) / 100 × hours per
      day; the original estimate only if empty on Jira. Stories with sub-tasks get dates only, so Jira does not count
      the estimates twice.
+   - the assignee: the resource allocated in GanttProject (Jira display name), when different from Jira's; the name
+     is resolved among the users assignable to the issue, and an unknown or ambiguous name is skipped. A task without
+     resources never unassigns the issue.
    Values changed on Jira since the last pull are marked: the `.gan` wins anyway. Issues still "to estimate" with
    the provisional duration the application gave them are skipped: missing estimates are never invented, they are
    pushed once planned by hand.
@@ -20,6 +23,7 @@ from typing import Any
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import columns
+from jira_gantt.gan.assignment import assignee_of, work_tasks
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
 from jira_gantt.jira.errors import JiraError
@@ -85,6 +89,7 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings) -> PushPr
     snapshot = _snapshot(version)
     base = planning_base(store, slug, version, gan)
     current = _current(client, list(gan.by_key()), ids)
+    users = _UserResolver(client, current)
     calendar = WorkCalendar()
     for key, task in gan.by_key().items():
         raw = current.get(key)
@@ -100,10 +105,13 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings) -> PushPr
         planned = base.get(key)
         # without a reference (older versions) the duration cannot be told apart from the provisional one
         untouched = planned is None or (planned.start, planned.duration) == (task.start, task.duration)
-        if EstimateSource.OLD_NAMES.get(source, source) == EstimateSource.TO_ESTIMATE and untouched:
+        provisional = EstimateSource.OLD_NAMES.get(source, source) == EstimateSource.TO_ESTIMATE and untouched
+        if provisional:
             preview.skipped.append((key, "to estimate: provisional duration, plan it in the Gantt first"))
-            continue
-        _compare(preview, key, task, gan, raw, ids, snapshot.get(key), calendar, settings.hours_per_day)
+        _compare(
+            preview, key, task, gan, raw, ids, snapshot.get(key), calendar, settings.hours_per_day,
+            planning=not provisional, users=users,
+        )  # fmt: skip
     return preview
 
 
@@ -134,7 +142,7 @@ def apply_push(preview: PushPreview, *, client: JiraClient, settings: Settings, 
 
 
 def _current(client: JiraClient, keys: list[str], ids: FieldIds) -> dict[str, dict[str, Any]]:
-    wanted = ["status", "duedate", "timeestimate", "timeoriginalestimate"]
+    wanted = ["status", "assignee", "duedate", "timeestimate", "timeoriginalestimate"]
     wanted += [i for i in (ids.target_start, ids.target_end, ids.start_date) if i]
     found: dict[str, dict[str, Any]] = {}
     for start in range(0, len(keys), BATCH):
@@ -161,6 +169,9 @@ def _compare(
     read: JiraIssue | None,
     calendar: WorkCalendar,
     hours_per_day: int,
+    *,
+    planning: bool,
+    users: "_UserResolver",
 ) -> None:
     segments = [child for child in task.children if gan.value(child, columns.SEGMENT_OF)]
     has_child_issues = len(segments) < len(task.children)
@@ -174,6 +185,20 @@ def _compare(
         if jira != new:
             changes.append(PushChange(key, name, jira or "-", new, changed_on_jira))
             values[attribute] = new
+
+    gan_assignee = assignee_of(gan, task) if work_tasks(gan, task) else None
+    jira_assignee = (raw.get("assignee") or {}).get("displayName")
+    if gan_assignee and gan_assignee != jira_assignee:
+        username = users.resolve(key, gan_assignee)
+        if username is None:
+            preview.skipped.append((key, f"assignee '{gan_assignee}' not found among the users assignable on Jira"))
+        else:
+            changed = read is not None and read.assignee != jira_assignee
+            changes.append(PushChange(key, "Assignee", jira_assignee or "-", gan_assignee, changed))
+            values["assignee_username"] = username
+    if not planning:
+        _record(preview, key, changes, values)
+        return
 
     jira_due = str(raw.get("duedate") or "")
     read_due = read.due_date.isoformat() if read and read.due_date else ""
@@ -199,6 +224,10 @@ def _compare(
         if not raw.get("timeoriginalestimate"):
             check("Original estimate", "original_hours", "", f"{work_days * hours_per_day}h")
 
+    _record(preview, key, changes, values)
+
+
+def _record(preview: PushPreview, key: str, changes: list[PushChange], values: dict[str, Any]) -> None:
     if not changes:
         return
     preview.changes.extend(changes)
@@ -209,7 +238,30 @@ def _compare(
         start_date=_day(values.get("start_date")),
         remaining_hours=_hours(values.get("remaining_hours")),
         original_hours=_hours(values.get("original_hours")),
+        assignee_username=values.get("assignee_username"),
     )
+
+
+class _UserResolver:
+    """Gantt resource name (Jira display name) → Jira username: from the issues read, else a search on Jira."""
+
+    def __init__(self, client: JiraClient, current: dict[str, dict[str, Any]]) -> None:
+        self.client = client
+        self.known: dict[str, str] = {}
+        for fields in current.values():
+            assignee = fields.get("assignee") or {}
+            if assignee.get("displayName") and assignee.get("name"):
+                self.known[str(assignee["displayName"]).casefold()] = str(assignee["name"])
+
+    def resolve(self, key: str, name: str) -> str | None:
+        if (username := self.known.get(name.casefold())) is not None:
+            return username
+        matches = {
+            str(user["name"])
+            for user in self.client.assignable_users(key, name)
+            if name.casefold() in (str(user.get("displayName", "")).casefold(), str(user.get("name", "")).casefold())
+        }
+        return matches.pop() if len(matches) == 1 else None
 
 
 def _day(value: str | None) -> date | None:

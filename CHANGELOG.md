@@ -6,6 +6,9 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Assignee**: the resource allocated in GanttProject is pushed as the Jira assignee (resolved among the users
+  assignable to the issue; unknown names skipped, never unassigns), and a pull moves the allocation to the Jira
+  assignee unless it was changed in the Gantt and not pushed yet.
 - **Weekly baselines and progress report**: a "Week YYYY-Www" baseline at creation and at the first pull of
   each week; `jira-gantt status` writes a report for project managers: ready this week, slips against a baseline (by
   default the last weekly one), blocked, suspended, at risk, ending in the next two weeks.

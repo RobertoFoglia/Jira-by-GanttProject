@@ -1,8 +1,9 @@
 """Jira Data Center REST v2 client, limited to the endpoints the project allows.
 
-Reads: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (JQL search, optionally with the status history).
+Reads: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (JQL search, optionally with the status history),
+`GET /user/assignable/search` (users assignable to an issue, to resolve a name of the Gantt).
 The only write: `PUT /issue/{key}` with planning fields only (`update_planning`): due date, Target start/end, Start
-Date and the time tracking estimates. Any other call or field is rejected here, before it reaches Jira.
+Date, the time tracking estimates and the assignee. Any other call or field is rejected here, before it reaches Jira.
 """
 
 import re
@@ -26,10 +27,11 @@ _ALLOWED = frozenset(
         ("GET", f"{API}/field"),
         ("GET", f"{API}/status"),
         ("POST", f"{API}/search"),
+        ("GET", f"{API}/user/assignable/search"),
     }
 )
 _ISSUE_PATH = re.compile(rf"^{API}/issue/[A-Z][A-Z0-9_]+-\d+$")
-_WRITABLE_FIELDS = frozenset({"duedate", "timetracking"})
+_WRITABLE_FIELDS = frozenset({"duedate", "timetracking", "assignee"})
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class PlanningUpdate:
     start_date: date | None = None
     remaining_hours: int | None = None
     original_hours: int | None = None
+    assignee_username: str | None = None
 
     def is_empty(self) -> bool:
         return all(value is None for value in vars(self).values())
@@ -104,6 +107,13 @@ class JiraClient:
         result: list[dict[str, Any]] = self._request("GET", f"{API}/status")
         return result
 
+    def assignable_users(self, key: str, query: str) -> list[dict[str, Any]]:
+        """Users that can be assigned to an issue, matching a name (username, display name or e-mail)."""
+        result: list[dict[str, Any]] = self._request(
+            "GET", f"{API}/user/assignable/search", params={"issueKey": key, "username": query, "maxResults": 20}
+        )
+        return result
+
     def search(
         self, jql: str, fields: list[str], *, lenient: bool = False, changelog: bool = False
     ) -> list[dict[str, Any]]:
@@ -132,7 +142,7 @@ class JiraClient:
     # -- the only write ------------------------------------------------------------------------------------
 
     def update_planning(self, key: str, update: PlanningUpdate, ids: PlanningFields) -> None:
-        """Writes due date, Target start/end, Start Date and estimates of one issue; nothing else can be written."""
+        """Writes due date, Target start/end, Start Date, estimates and assignee of one issue; nothing else."""
         fields: dict[str, Any] = {}
         if update.due_date is not None:
             fields["duedate"] = update.due_date.isoformat()
@@ -150,6 +160,8 @@ class JiraClient:
             tracking["originalEstimate"] = f"{update.original_hours}h"
         if tracking:
             fields["timetracking"] = tracking
+        if update.assignee_username is not None:
+            fields["assignee"] = {"name": update.assignee_username}
         allowed = _WRITABLE_FIELDS | {i for i in (ids.target_start, ids.target_end, ids.start_date) if i}
         if not fields or not set(fields) <= allowed:
             raise JiraRequestError(f"write not allowed by the project: {sorted(set(fields) - allowed)}")
@@ -157,11 +169,13 @@ class JiraClient:
 
     # -- transport -------------------------------------------------------------------------------------
 
-    def _request(self, method: str, path: str, json: dict[str, Any] | None = None) -> Any:
+    def _request(
+        self, method: str, path: str, json: dict[str, Any] | None = None, params: dict[str, Any] | None = None
+    ) -> Any:
         if (method, path) not in _ALLOWED and not (method == "PUT" and _ISSUE_PATH.match(path)):
             raise JiraRequestError(f"call not allowed by the project: {method} {path}")
         try:
-            response = self._http.request(method, path, json=json)
+            response = self._http.request(method, path, json=json, params=params)
         except (httpx.ConnectError, httpx.TimeoutException) as exc:
             raise JiraUnreachableError(self.base_url) from exc
         if response.status_code in (401, 403):

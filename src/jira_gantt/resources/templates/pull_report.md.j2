@@ -37,6 +37,14 @@ None.
 None.
 {% endfor %}
 
+## Assignee changed on Jira ({{ s.assignee_changes | length }})
+
+{% for key, before, after in s.assignee_changes %}
+- {{ key }}: {{ before }} → {{ after }}
+{% else %}
+None.
+{% endfor %}
+
 ## Renamed on Jira ({{ s.renamed | length }})
 
 {% for key, before, after in s.renamed %}

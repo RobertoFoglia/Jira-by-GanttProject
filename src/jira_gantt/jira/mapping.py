@@ -94,6 +94,7 @@ def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = Non
         phase=(workflow or Workflow()).phase_of(str(status.get("name", "")), category),
         priority=(fields.get("priority") or {}).get("name"),
         assignee=(fields.get("assignee") or {}).get("displayName"),
+        assignee_username=(fields.get("assignee") or {}).get("name"),
         parent_key=parent.get("key") if kind is IssueKind.SUBTASK else None,
         epic_key=_epic_key(fields, kind, ids),
         due_date=_date(fields.get("duedate")),

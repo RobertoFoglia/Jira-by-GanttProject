@@ -57,6 +57,7 @@ STATUSES = [
     {"id": "10007", "name": "Cancelled", "statusCategory": {"key": "done"}},
 ]
 STATUS_BY_NAME = {status["name"]: status for status in STATUSES}
+USERS = {"Laura Bianchi": "lbianchi", "Anna Verdi": "averdi", "Mario Rossi": "mrossi", "Mario Rossini": "mrossini"}
 
 
 class MemoryKeyring(KeyringBackend):
@@ -137,7 +138,7 @@ def raw_issue(
             "statusCategory": {"key": category},
         },
         "priority": {"name": priority},
-        "assignee": {"displayName": assignee} if assignee else None,
+        "assignee": {"displayName": assignee, "name": USERS.get(assignee, "unknown")} if assignee else None,
         "duedate": None,
         "resolutiondate": f"{resolved}T17:00:00.000+0200" if resolved else None,
         "timeoriginalestimate": int(original_h * hours) if original_h else None,
@@ -300,7 +301,10 @@ def fake_jira() -> Iterator[FakeJira]:
             jira.writes.append((key, body))
             fields = jira.by_key()[key]["fields"]
             for name, value in body["fields"].items():
-                if name == "timetracking":
+                if name == "assignee":
+                    display = next(d for d, u in USERS.items() if u == value["name"])
+                    fields["assignee"] = {"name": value["name"], "displayName": display}
+                elif name == "timetracking":
                     if "remainingEstimate" in value:
                         fields["timeestimate"] = int(value["remainingEstimate"].removesuffix("h")) * 3600
                     if "originalEstimate" in value:
@@ -309,6 +313,12 @@ def fake_jira() -> Iterator[FakeJira]:
                     fields[name] = value
             return httpx.Response(204)
 
+        def assignable(request: httpx.Request) -> httpx.Response:
+            query = request.url.params["username"].casefold()
+            found = [{"name": u, "displayName": d} for d, u in USERS.items() if query in d.casefold() or query in u]
+            return httpx.Response(200, json=found)
+
+        router.get("/rest/api/2/user/assignable/search").mock(side_effect=assignable)
         router.put(url__regex=r"/rest/api/2/issue/(?P<key>[A-Z][A-Z0-9_]+-\d+)$").mock(side_effect=update)
         yield jira
 
