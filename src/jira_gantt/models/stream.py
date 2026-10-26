@@ -11,6 +11,7 @@ from typing import Self
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from jira_gantt.models.jira import ISSUE_KEY
+from jira_gantt.models.workflow import Workflow
 
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 
@@ -57,6 +58,7 @@ class StreamDefinition(BaseModel):
         description="When missing, tasks without dates start on the day of the run.",
     )
     created_at: datetime = Field(validation_alias=AliasChoices("created_at", "creato_il"))
+    workflow: Workflow = Field(default_factory=Workflow, description="Jira status names per phase, for this stream.")
 
     @field_validator("slug")
     @classmethod

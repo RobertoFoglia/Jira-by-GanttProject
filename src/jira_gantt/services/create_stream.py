@@ -53,7 +53,7 @@ def create_stream(
     if store.exists(definition.slug):
         raise StreamError(f"stream '{definition.slug}' already exists: use `update` for a new version")
 
-    fetched = fetch_stream_issues(client, definition.perimeter)
+    fetched = fetch_stream_issues(client, definition.perimeter, definition.workflow)
     if not fetched.issues:
         raise StreamError("the perimeter contains no Jira issues: no stream created")
 

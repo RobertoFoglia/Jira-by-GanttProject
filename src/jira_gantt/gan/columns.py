@@ -16,6 +16,8 @@ JIRA_DUE_DATE: Final = "Jira due date"
 ESTIMATE_SOURCE: Final = "Estimate source"
 JIRA_ESTIMATE_DAYS: Final = "Jira estimate (days)"
 STARTED_AT: Final = "In progress since"
+UNDER_REVIEW_SINCE: Final = "Under review since"
+RELEASED_ON: Final = "Released on"
 
 # Earlier names of each column, for reading older .gan files
 OLD_NAMES: Final = {
@@ -40,5 +42,7 @@ JIRA_COLUMNS: Final = (
     (JIRA_DUE_DATE, "date"),
     (ESTIMATE_SOURCE, "text"),
     (JIRA_ESTIMATE_DAYS, "int"),
-    (STARTED_AT, "date"),  # new columns are always appended at the end, so existing ids never change
+    (STARTED_AT, "date"),
+    (UNDER_REVIEW_SINCE, "date"),
+    (RELEASED_ON, "date"),  # new columns are always appended at the end, so existing ids never change
 )

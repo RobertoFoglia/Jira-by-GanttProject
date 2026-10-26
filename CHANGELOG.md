@@ -16,6 +16,10 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Changed
 
+- **Stream workflow**: each `stream.toml` maps Jira status names to phases (`[workflow]`, editable by hand, defaults
+  from a real workflow). Closed issues now **end when they became ready (Approved)**, not on the resolution date that
+  Jira rewrites on release. New columns "Under review since" and "Released on"; % complete from Jira time tracking;
+  warnings for statuses missing from the workflow or contradicting their Jira category.
 - **Everything is in English**: code, documentation, CLI commands and options (`stream create`, `token set/check/delete`,
   `--description`, `--start-date`), messages, `stream.toml` keys, `.gan` column names, notes, baselines, holiday names
   and reports. Jira data can still be in any language. Files created before the translation keep working: Italian

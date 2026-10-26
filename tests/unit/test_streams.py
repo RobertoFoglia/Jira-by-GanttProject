@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from jira_gantt.models.jira import StatusCategory
 from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.streams import StreamError, StreamStore, write_new
 from tests.conftest import NOW
@@ -84,3 +85,13 @@ def test_write_new_never_overwrites(tmp_path: Path) -> None:
     with pytest.raises(StreamError, match="never overwritten"):
         write_new(target, b"after")
     assert target.read_bytes() == b"before"
+
+
+def test_workflow_is_written_and_can_be_edited_by_hand(store: StreamStore) -> None:
+    store.create_directory(definition())
+    path = store.directory("digital-signature") / "stream.toml"
+    text = path.read_text()
+    assert "[workflow]" in text
+    assert '"Approved"' in text
+    path.write_text(text.replace("ready = [", 'ready = [\n    "Validato",'))
+    assert store.load("digital-signature").workflow.phase_of("validato", StatusCategory.IN_PROGRESS) == "ready"

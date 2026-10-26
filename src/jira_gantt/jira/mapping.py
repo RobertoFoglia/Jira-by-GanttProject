@@ -4,7 +4,8 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
+from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase, StatusCategory
+from jira_gantt.models.workflow import Workflow
 
 BASE_FIELDS = [
     "summary",
@@ -50,20 +51,22 @@ def resolve_field_ids(fields: list[dict[str, Any]]) -> FieldIds:
     return FieldIds(story_points=story_points, epic_link=epic_link)
 
 
-def to_issue(raw: dict[str, Any], ids: FieldIds) -> JiraIssue:
+def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = None) -> JiraIssue:
     fields: dict[str, Any] = raw.get("fields") or {}
     issuetype = fields.get("issuetype") or {}
     kind = _kind(issuetype)
     parent = fields.get("parent") or {}
     blocks, blocked_by = _blocking_links(fields.get("issuelinks") or [])
     status = fields.get("status") or {}
+    category = _status_category(status)
     return JiraIssue(
         key=str(raw["key"]),
         kind=kind,
         type_name=str(issuetype.get("name", "")),
         summary=str(fields.get("summary") or raw["key"]),
         status=str(status.get("name", "")),
-        status_category=_status_category(status),
+        status_category=category,
+        phase=(workflow or Workflow()).phase_of(str(status.get("name", "")), category),
         priority=(fields.get("priority") or {}).get("name"),
         assignee=(fields.get("assignee") or {}).get("displayName"),
         parent_key=parent.get("key") if kind is IssueKind.SUBTASK else None,
@@ -124,23 +127,47 @@ def _epic_key(fields: dict[str, Any], kind: IssueKind, ids: FieldIds) -> str | N
     return None
 
 
-def in_progress_status_ids(statuses: list[dict[str, Any]]) -> frozenset[str]:
-    """Ids of the statuses in the "In Progress" category (indeterminate): the category counts, not the name."""
-    return frozenset(
-        str(status["id"])
-        for status in statuses
-        if (status.get("statusCategory") or {}).get("key") == StatusCategory.IN_PROGRESS.value
-    )
+def status_categories(statuses: list[dict[str, Any]]) -> dict[str, StatusCategory]:
+    """Status id → Jira category, from `GET /status`."""
+    return {str(status["id"]): _status_category(status) for status in statuses if status.get("id") is not None}
 
 
-def first_start_date(raw: dict[str, Any], in_progress_ids: frozenset[str]) -> date | None:
-    """Date of the first transition to an "In Progress" status, from the history (`expand=changelog`)."""
-    histories = (raw.get("changelog") or {}).get("histories") or []
-    for history in sorted(histories, key=lambda h: str(h.get("created", ""))):
+@dataclass(frozen=True)
+class Transition:
+    day: date
+    status: str
+    status_id: str
+
+
+def status_transitions(raw: dict[str, Any]) -> list[Transition]:
+    """The status changes of an issue, oldest first, from the history (`expand=changelog`)."""
+    found: list[tuple[str, Transition]] = []
+    for history in (raw.get("changelog") or {}).get("histories") or []:
+        created = str(history.get("created", ""))
+        day = _date(created)
+        if day is None:
+            continue
         for item in history.get("items") or []:
-            if item.get("field") == "status" and str(item.get("to")) in in_progress_ids:
-                return _date(history.get("created"))
-    return None
+            if item.get("field") == "status":
+                found.append((created, Transition(day, str(item.get("toString") or ""), str(item.get("to") or ""))))
+    return [transition for _, transition in sorted(found, key=lambda pair: pair[0])]
+
+
+def apply_history(
+    issue: JiraIssue, transitions: list[Transition], workflow: Workflow, categories: dict[str, StatusCategory]
+) -> None:
+    """Dates from the status history, by phase of the stream workflow (names in any language)."""
+
+    def phase(transition: Transition) -> Phase:
+        return workflow.phase_of(transition.status, categories.get(transition.status_id, StatusCategory.NEW))
+
+    phases = [(transition.day, phase(transition)) for transition in transitions]
+    issue.started_at = next((day for day, p in phases if p in STARTED_PHASES), None)
+    issue.ready_at = next((day for day, p in phases if p is Phase.READY), None)
+    issue.released_at = next((day for day, p in phases if p is Phase.RELEASED), None)
+    issue.review_since = None
+    if issue.current_phase is Phase.IN_REVIEW:
+        issue.review_since = next((day for day, p in reversed(phases) if p is Phase.IN_REVIEW), None)
 
 
 def _date(value: Any) -> date | None:

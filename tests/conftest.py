@@ -16,8 +16,9 @@ from keyring.backend import KeyringBackend
 
 from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
-from jira_gantt.jira.mapping import FieldIds, first_start_date, in_progress_status_ids, to_issue
+from jira_gantt.jira.mapping import FieldIds, apply_history, status_categories, status_transitions, to_issue
 from jira_gantt.models.jira import JiraIssue
+from jira_gantt.models.workflow import Workflow
 
 JIRA_URL = "http://jira.test:8080"
 TOKEN = "test-secret-123"
@@ -25,12 +26,21 @@ EPIC_LINK = "customfield_10100"
 STORY_POINTS = "customfield_10002"
 NOW = datetime(2026, 10, 22, 10, 30, tzinfo=ROME)  # Thursday
 STATUS_IDS = {"new": "1", "indeterminate": "3", "done": "6"}
+# Statuses of a real Data Center workflow, with its quirks: "Approved" and "Released" are both done, "Working" is done
+# by mistake, "Suspended" is new
 STATUSES = [
     {"id": "1", "name": "To Do", "statusCategory": {"key": "new"}},
     {"id": "3", "name": "In Progress", "statusCategory": {"key": "indeterminate"}},
     {"id": "10001", "name": "In Review", "statusCategory": {"key": "indeterminate"}},
+    {"id": "10002", "name": "Under Review", "statusCategory": {"key": "indeterminate"}},
     {"id": "6", "name": "Done", "statusCategory": {"key": "done"}},
+    {"id": "10003", "name": "Approved", "statusCategory": {"key": "done"}},
+    {"id": "10004", "name": "Released", "statusCategory": {"key": "done"}},
+    {"id": "10005", "name": "Working", "statusCategory": {"key": "done"}},
+    {"id": "10006", "name": "Suspended", "statusCategory": {"key": "new"}},
+    {"id": "10007", "name": "Cancelled", "statusCategory": {"key": "done"}},
 ]
+STATUS_BY_NAME = {status["name"]: status for status in STATUSES}
 
 
 class MemoryKeyring(KeyringBackend):
@@ -87,17 +97,23 @@ def raw_issue(
     blocks: list[str] | None = None,
     story_points: float | None = None,
     started: str | None = None,
+    history: list[tuple[str, str]] | None = None,
 ) -> dict[str, Any]:
     """An issue as /rest/api/2/search of Jira Data Center returns it.
 
-    `started` adds to the history the transition to "In Progress" on that date (YYYY-MM-DD).
+    `started` adds to the history the transition to "In Progress" on that date (YYYY-MM-DD), `resolved` the
+    transition to "Done"; `history` adds any other (date, status name) transition. A `status` from `STATUSES` brings
+    its own id and category.
     """
+    known = STATUS_BY_NAME.get(status or "")
+    if known is not None:
+        category = known["statusCategory"]["key"]
     hours = 3600
     fields: dict[str, Any] = {
         "summary": summary or f"Summary {key}",
         "issuetype": {"name": type_name, "subtask": type_name == "Sub-task"},
         "status": {
-            "id": STATUS_IDS.get(category, "1"),
+            "id": known["id"] if known else STATUS_IDS.get(category, "1"),
             "name": status or {"new": "To Do", "indeterminate": "In Progress", "done": "Done"}.get(category, category),
             "statusCategory": {"key": category},
         },
@@ -120,14 +136,16 @@ def raw_issue(
     histories: list[dict[str, Any]] = [
         {"created": "2026-09-01T10:00:00.000+0200", "items": [{"field": "assignee", "from": None, "to": "x"}]}
     ]
+    transitions = list(history or [])
     if started:
-        histories.append(
-            {"created": f"{started}T09:00:00.000+0200", "items": [{"field": "status", "from": "1", "to": "3"}]}
-        )
-    if resolved:
-        histories.append(
-            {"created": f"{resolved}T17:00:00.000+0200", "items": [{"field": "status", "from": "3", "to": "6"}]}
-        )
+        transitions.append((started, "In Progress"))
+    if resolved and not any(day == resolved for day, _ in transitions):
+        transitions.append((resolved, "Done"))
+    for day, name in transitions:
+        target = STATUS_BY_NAME[name]
+        item = {"field": "status", "from": "1", "to": target["id"], "toString": name}
+        hour = "17" if name in ("Done", "Approved", "Released") else "09"
+        histories.append({"created": f"{day}T{hour}:00:00.000+0200", "items": [item]})
     return {"key": key, "fields": fields, "changelog": {"histories": histories}}
 
 
@@ -263,12 +281,13 @@ def stream_example(fake_jira: FakeJira) -> FakeJira:
 
 
 def mapped_issues(jira: FakeJira) -> dict[str, JiraIssue]:
-    """The fake Jira issues as after collection: mapped, with the date of the transition to "In Progress"."""
+    """The fake Jira issues as after collection: mapped with the default workflow, with the dates from the history."""
     ids = FieldIds(story_points=STORY_POINTS, epic_link=EPIC_LINK)
-    in_progress = in_progress_status_ids(STATUSES)
+    workflow = Workflow()
+    categories = status_categories(STATUSES)
     issues = {}
     for raw in jira.issues:
-        issue = to_issue(raw, ids)
-        issue.started_at = first_start_date(raw, in_progress)
+        issue = to_issue(raw, ids, workflow)
+        apply_history(issue, status_transitions(raw), workflow, categories)
         issues[issue.key] = issue
     return issues

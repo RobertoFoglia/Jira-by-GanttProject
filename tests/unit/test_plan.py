@@ -86,3 +86,37 @@ def test_link_to_issue_outside_stream_is_external(fake_jira: FakeJira, cal: Work
     plan = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8)
     assert plan.report.external_links == [("OTHER-7", "T-1")]
     assert plan.report.links == []
+
+
+def test_ready_issue_ends_when_approved_not_when_released(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue(
+            "T-1",
+            "Task",
+            status="Released",
+            spent_h=40,
+            resolved="2026-10-13",  # Jira rewrites the resolution date on release
+            history=[("2026-10-01", "In Progress"), ("2026-10-07", "Approved"), ("2026-10-13", "Released")],
+        )
+    )
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert (task.start, cal.add(task.start or START, task.duration)) == (date(2026, 10, 1), date(2026, 10, 8))
+    assert task.complete == 100
+
+
+def test_completion_from_time_tracking(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue("E-1", "Epic"),
+        raw_issue("S-1", "Story", epic="E-1", category="indeterminate", spent_h=24, remaining_h=8),
+        raw_issue("S-2", "Story", epic="E-1", remaining_h=8),
+    )
+    tasks = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()
+    assert (tasks["S-1"].complete, tasks["S-2"].complete) == (75, 0)
+    assert tasks["E-1"].complete == 38  # weighted by duration: (75 x 1 + 0 x 1) / 2
+
+
+def test_working_status_is_in_progress_despite_its_done_category(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(raw_issue("T-1", "Task", status="Working", remaining_h=8, history=[("2026-10-19", "Working")]))
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert task.complete == 0
+    assert task.start == date(2026, 10, 19)

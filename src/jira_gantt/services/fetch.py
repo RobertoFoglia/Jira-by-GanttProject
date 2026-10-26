@@ -13,13 +13,15 @@ from jira_gantt.jira.client import JiraClient
 from jira_gantt.jira.errors import JiraRequestError
 from jira_gantt.jira.mapping import (
     FieldIds,
-    first_start_date,
-    in_progress_status_ids,
+    apply_history,
     resolve_field_ids,
+    status_categories,
+    status_transitions,
     to_issue,
 )
 from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
 from jira_gantt.models.stream import Perimeter
+from jira_gantt.models.workflow import Workflow
 
 BATCH = 50
 JQL_BY_KEY = "key in ({keys})"
@@ -36,9 +38,9 @@ class FetchResult:
     warnings: list[str] = field(default_factory=list)
 
 
-def fetch_stream_issues(client: JiraClient, perimeter: Perimeter) -> FetchResult:
+def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Workflow | None = None) -> FetchResult:
     ids = resolve_field_ids(client.fields())
-    collector = _Collector(client, ids)
+    collector = _Collector(client, ids, workflow or Workflow())
 
     if perimeter.tickets:
         seeds = collector.add_by_template(JQL_BY_KEY, perimeter.tickets)
@@ -53,16 +55,18 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter) -> FetchResult
     collector.add_by_template(JQL_CHILDREN_BY_PARENT, containers)
 
     collector.add_ancestors()
-    collector.add_start_dates(in_progress_status_ids(client.statuses()))
+    collector.add_history(status_categories(client.statuses()))
+    collector.check_workflow()
     if ids.epic_link is None:
         collector.warnings.append('"Epic Link" field not found: the epic → story hierarchy uses the parent field')
     return FetchResult(collector.issues, seeds, ids, collector.warnings)
 
 
 class _Collector:
-    def __init__(self, client: JiraClient, ids: FieldIds) -> None:
+    def __init__(self, client: JiraClient, ids: FieldIds, workflow: Workflow) -> None:
         self.client = client
         self.ids = ids
+        self.workflow = workflow
         self.fields = ids.requested()
         self.issues: dict[str, JiraIssue] = {}
         self.warnings: list[str] = []
@@ -70,7 +74,7 @@ class _Collector:
     def add_jql(self, jql: str, *, lenient: bool = False) -> list[str]:
         keys: list[str] = []
         for raw in self.client.search(jql, self.fields, lenient=lenient):
-            issue = to_issue(raw, self.ids)
+            issue = to_issue(raw, self.ids, self.workflow)
             self.issues.setdefault(issue.key, issue)
             keys.append(issue.key)
         return keys
@@ -87,15 +91,23 @@ class _Collector:
         template = JQL_CHILDREN_BY_EPIC_LINK if self.ids.epic_link else JQL_CHILDREN_BY_PARENT
         self.add_by_template(template, epics)
 
-    def add_start_dates(self, in_progress_ids: frozenset[str]) -> None:
-        """Date of the first transition to "In Progress", only for issues already started or closed."""
-        started = [k for k, issue in self.issues.items() if issue.status_category is not StatusCategory.NEW]
-        for batch in _batches(started, BATCH):
+    def add_history(self, categories: dict[str, StatusCategory]) -> None:
+        """Dates from the status history (start, review, ready, released), for every issue: even a to-do issue may
+        have been suspended or reopened."""
+        for batch in _batches(list(self.issues), BATCH):
             jql = JQL_BY_KEY.format(keys=", ".join(batch))
             for raw in self.client.search(jql, ["status"], lenient=True, changelog=True):
                 issue = self.issues.get(str(raw["key"]))
                 if issue is not None:
-                    issue.started_at = first_start_date(raw, in_progress_ids)
+                    apply_history(issue, status_transitions(raw), self.workflow, categories)
+
+    def check_workflow(self) -> None:
+        """Warns once per status that is missing from the workflow or contradicts its Jira category."""
+        seen: dict[str, str | None] = {}
+        for issue in self.issues.values():
+            if issue.status not in seen:
+                seen[issue.status] = self.workflow.check(issue.status, issue.status_category)
+        self.warnings.extend(warning for warning in seen.values() if warning)
 
     def add_ancestors(self) -> None:
         while wanted := self._missing_ancestors():

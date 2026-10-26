@@ -213,7 +213,7 @@ class _Builder:
             "meeting": "false",
             "start": task.start.isoformat(),
             "duration": str(task.duration),
-            "complete": "100" if issue and issue.is_done else "0",
+            "complete": str(task.complete),
         }
         if issue and (priority := PRIORITIES.get((issue.priority or "").lower())):
             attrs["priority"] = priority
@@ -252,6 +252,8 @@ class _Builder:
             (columns.ESTIMATE_SOURCE, task.estimate_source),
             (columns.JIRA_ESTIMATE_DAYS, str(task.jira_estimate_days) if task.jira_estimate_days else ""),
             (columns.STARTED_AT, issue.started_at.isoformat() if issue.started_at else ""),
+            (columns.UNDER_REVIEW_SINCE, issue.review_since.isoformat() if issue.review_since else ""),
+            (columns.RELEASED_ON, issue.released_at.isoformat() if issue.released_at else ""),
         ]
         return [(name, value) for name, value in values if value]
 

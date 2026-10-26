@@ -5,8 +5,8 @@ The first matching rule wins, in this order (see CLAUDE.md, "Bar colors"):
 2. red, blocked: a "blocked" status, or an issue already in progress with an "is blocked by" link to an open issue of
    the stream (for a to-do issue that link is just the planning dependency);
 3. red, late: the last day of the task falls after the Jira due date, or is already past;
-4. blue: in progress; 5. grey: to do.
-Tasks without an issue and issues no longer in Jira: light grey.
+4. blue: in progress or in review; 5. grey: to do or suspended.
+Tasks without an issue, discarded issues and issues no longer in Jira: light grey.
 
 "At risk" has no color: the reasons (to estimate, Jira due date within 5 working days) go into the task note, next to
 the status color.
@@ -18,7 +18,7 @@ from datetime import date, timedelta
 from enum import StrEnum
 from typing import Final
 
-from jira_gantt.models.jira import JiraIssue, StatusCategory
+from jira_gantt.models.jira import STARTED_PHASES, JiraIssue, Phase
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.workdays import WorkCalendar
 
@@ -58,7 +58,7 @@ LEGEND: Final = (
 
 def bar_status(task: PlanTask, issues: dict[str, JiraIssue], today: date, calendar: WorkCalendar) -> BarStatus:
     issue = task.issue
-    if issue is None or issue.status.lower().startswith(GONE_FROM_JIRA):
+    if issue is None or issue.status.lower().startswith(GONE_FROM_JIRA) or issue.current_phase is Phase.DISCARDED:
         return BarStatus.OUTSIDE_JIRA
     if issue.is_done:
         return BarStatus.DONE
@@ -68,7 +68,7 @@ def bar_status(task: PlanTask, issues: dict[str, JiraIssue], today: date, calend
         last_day = _last_day(task.start, task.duration, calendar)
         if last_day < today or (issue.due_date is not None and last_day > issue.due_date):
             return BarStatus.LATE
-    if issue.status_category is StatusCategory.IN_PROGRESS:
+    if issue.current_phase in STARTED_PHASES:
         return BarStatus.IN_PROGRESS
     return BarStatus.TO_DO
 
@@ -97,7 +97,7 @@ def risk_note(reasons: list[str], today: date) -> str:
 def _is_blocked(issue: JiraIssue, issues: dict[str, JiraIssue]) -> bool:
     if any(word in issue.status.lower() for word in BLOCKED_STATUS_WORDS):
         return True
-    if issue.status_category is not StatusCategory.IN_PROGRESS:
+    if issue.current_phase not in STARTED_PHASES:
         return False  # to do: the "blocks" link is the normal finish-to-start dependency, already in the dates
     return any(key in issues and not issues[key].is_done for key in issue.blocked_by)
 

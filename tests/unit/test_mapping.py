@@ -63,22 +63,55 @@ def test_inward_blocks_link_and_cloud_parent_epic() -> None:
     assert issue.parent_key is None
 
 
-def test_first_start_date_uses_status_category_and_first_transition() -> None:
-    from jira_gantt.jira.mapping import first_start_date, in_progress_status_ids
+def test_history_dates_follow_the_workflow_not_the_category() -> None:
+    from jira_gantt.jira.mapping import apply_history, status_categories, status_transitions
+    from jira_gantt.models.jira import Phase
+    from jira_gantt.models.workflow import Workflow
     from tests.conftest import STATUSES
 
-    in_progress = in_progress_status_ids(STATUSES)
-    assert in_progress == frozenset({"3", "10001"})  # "In Review" too: the category counts
-    raw = {
-        "key": "FD-9",
-        "changelog": {
-            "histories": [
-                {"created": "2026-10-12T09:00:00.000+0200", "items": [{"field": "status", "to": "10001"}]},
-                {"created": "2026-10-05T09:00:00.000+0200", "items": [{"field": "summary", "to": "x"}]},
-                {"created": "2026-10-08T09:00:00.000+0200", "items": [{"field": "status", "to": "3"}]},
-                {"created": "2026-10-20T09:00:00.000+0200", "items": [{"field": "status", "to": "6"}]},
-            ]
-        },
-    }
-    assert first_start_date(raw, in_progress) == date(2026, 10, 8)
-    assert first_start_date({"key": "FD-10"}, in_progress) is None
+    # like a real issue: In Progress, Under Review, Approved, then Released six days later (Jira rewrites the
+    # resolution date on release)
+    raw = raw_issue(
+        "PROJ-2789",
+        "Story",
+        status="Released",
+        resolved="2026-10-13",
+        history=[
+            ("2026-09-10", "In Progress"),
+            ("2026-10-07", "Under Review"),
+            ("2026-10-07", "Approved"),
+            ("2026-10-13", "Released"),
+        ],
+    )
+    workflow = Workflow()
+    issue = to_issue(raw, IDS, workflow)
+    apply_history(issue, status_transitions(raw), workflow, status_categories(STATUSES))
+    assert issue.phase is Phase.RELEASED
+    assert (issue.started_at, issue.ready_at, issue.released_at) == (
+        date(2026, 9, 10),
+        date(2026, 10, 7),
+        date(2026, 10, 13),
+    )
+    assert issue.resolution_date == date(2026, 10, 13)
+
+
+def test_review_since_is_the_start_of_the_current_review() -> None:
+    from jira_gantt.jira.mapping import apply_history, status_categories, status_transitions
+    from jira_gantt.models.workflow import Workflow
+    from tests.conftest import STATUSES
+
+    raw = raw_issue(
+        "PROJ-2762",
+        "Story",
+        status="Under Review",
+        history=[
+            ("2026-08-03", "In Progress"),
+            ("2026-09-14", "Under Review"),
+            ("2026-09-18", "In Progress"),
+            ("2026-10-01", "Under Review"),
+        ],
+    )
+    workflow = Workflow()
+    issue = to_issue(raw, IDS, workflow)
+    apply_history(issue, status_transitions(raw), workflow, status_categories(STATUSES))
+    assert (issue.started_at, issue.review_since) == (date(2026, 8, 3), date(2026, 10, 1))

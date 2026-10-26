@@ -3,12 +3,15 @@
 Rules (see CLAUDE.md, "Decisions"):
 - hierarchy: epic → story/task → sub-task; when there are epics, issues without an epic go into the "No epic" group;
 - duration of open leaves: remaining estimate, then original; without an estimate 1 provisional day, "to estimate";
-- closed leaves: end on the resolution date; start at the first transition to "In Progress", otherwise the duration
-  comes from the logged time, then the original estimate, then 1;
+- closed leaves: end at the first transition to a "ready" status (e.g. Approved), then "released", then the resolution
+  date (Jira rewrites it on release); start at the first transition to "In Progress", otherwise the duration comes
+  from the logged time, then the original estimate, then 1;
 - in-progress leaves: start at the first transition to "In Progress" and end at the start date plus the remaining
   estimate;
 - to-do leaves (and in-progress ones without history): start on the start date or after their predecessors
   ("blocks" links, finish-to-start);
+- completion: 100 for closed issues, otherwise spent / (spent + remaining) from Jira time tracking; summaries average
+  their children weighted by duration;
 - summary tasks span their children.
 """
 
@@ -19,7 +22,7 @@ from datetime import date
 from graphlib import CycleError, TopologicalSorter
 from typing import ClassVar
 
-from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
+from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue
 from jira_gantt.workdays import WorkCalendar
 
 NO_EPIC_GROUP = "No epic"
@@ -42,6 +45,7 @@ class PlanTask:
     duration: int = 0
     estimate_source: str = ""
     jira_estimate_days: int | None = None
+    complete: int = 0
 
     @property
     def key(self) -> str | None:
@@ -154,6 +158,16 @@ def _leaf_duration(issue: JiraIssue, hours_per_day: int) -> tuple[int, str, int 
     return 1, EstimateSource.TO_ESTIMATE, None
 
 
+def completion(issue: JiraIssue) -> int:
+    """Percent complete: 100 when the work is over, otherwise logged time over logged plus remaining time."""
+    if issue.is_done:
+        return 100
+    spent, remaining = issue.time_spent_s or 0, issue.remaining_estimate_s or 0
+    if spent <= 0 or spent + remaining <= 0:
+        return 0
+    return min(99, round(100 * spent / (spent + remaining)))
+
+
 def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_day: int) -> None:
     by_key = plan.by_key()
     leaves = [leaf for root in plan.roots for leaf in root.leaves()]
@@ -162,6 +176,7 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
             leaf.duration, leaf.estimate_source = 1, EstimateSource.TO_ESTIMATE
             continue
         leaf.duration, leaf.estimate_source, leaf.jira_estimate_days = _leaf_duration(leaf.issue, hours_per_day)
+        leaf.complete = completion(leaf.issue)
         if leaf.estimate_source == EstimateSource.TO_ESTIMATE:
             plan.report.to_estimate.append(leaf.issue.key)
 
@@ -186,22 +201,22 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
 def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
     """Leaves already started or closed stay where Jira puts them: dependencies do not move them.
 
-    - closed: ends on the resolution day; starts at the transition to "In Progress" if known, otherwise the duration
-      comes from the logged time;
+    - closed: ends on the day it became ready (or released, or resolved); starts at the transition to "In Progress"
+      if known, otherwise the duration comes from the logged time;
     - in progress, with a known transition to "In Progress": starts that day and lasts until the start date plus the
       remaining estimate.
     To-do leaves stay without a date: the topological order places them.
     """
     started = calendar.next_workday(issue.started_at) if issue.started_at else None
     if issue.is_done:
-        resolved = issue.resolution_date or origin_start
+        resolved = issue.ready_at or issue.released_at or issue.resolution_date or origin_start
         last_day = resolved if calendar.is_workday(resolved) else calendar.previous_workday(resolved)
         end = calendar.add(last_day, 1)
         if started is not None and started < end:
             leaf.start, leaf.duration = started, calendar.count(started, end)
         else:
             leaf.start = calendar.subtract(end, leaf.duration)
-    elif started is not None and issue.status_category is StatusCategory.IN_PROGRESS:
+    elif started is not None and issue.current_phase in STARTED_PHASES:
         leaf.start = started
         leaf.duration += calendar.count(started, max(origin_start, started))
 
@@ -256,3 +271,5 @@ def _summarize(task: PlanTask, calendar: WorkCalendar) -> None:
     task.start = min(starts)
     task.duration = calendar.count(task.start, max(ends))
     task.estimate_source = EstimateSource.SUMMARY
+    weight = sum(max(c.duration, 1) for c in task.children)
+    task.complete = round(sum(c.complete * max(c.duration, 1) for c in task.children) / weight)
