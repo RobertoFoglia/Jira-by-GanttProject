@@ -6,6 +6,8 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Suspensions as segments**: an issue that was suspended is split into "part 1", "part 2"… linked
+  finish-to-start with the pause as lag, so the pause stays empty in the Gantt; the note lists the suspensions.
 - **Red flag**: open issues flagged on Jira are red, and their note shows the flag, since when and the comment
   written with it (the only comment ever read); the line goes away when the flag is removed.
 - **Pull from Jira** (`jira-gantt pull`): a new version built on the latest `.gan`, with a "Before pull" baseline;

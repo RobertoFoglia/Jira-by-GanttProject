@@ -81,6 +81,7 @@
         <taskproperty id="tpc8" name="In progress since" type="custom" valuetype="date"/>
         <taskproperty id="tpc9" name="Under review since" type="custom" valuetype="date"/>
         <taskproperty id="tpc10" name="Released on" type="custom" valuetype="date"/>
+        <taskproperty id="tpc11" name="Segment of" type="custom" valuetype="text"/>
       </taskproperties>
       <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Digital signature" color="#1E88E5" meeting="false" start="2026-10-15" duration="10" complete="14" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
         <customproperty taskproperty-id="tpc0" value="FD-1"/>

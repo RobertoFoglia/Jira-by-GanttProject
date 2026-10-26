@@ -222,7 +222,9 @@ class _Updater:
             set_custom(element, self.column_ids[name], values.get(name, ""))
 
         kept_dates = (issue.key, "start") in kept or (issue.key, "duration") in kept
-        if not task.is_summary and _facts_decide_dates(issue) and not kept_dates:
+        is_issue_leaf = all(self.gan.value(child, columns.SEGMENT_OF) for child in task.children)
+        if is_issue_leaf and (_facts_decide_dates(issue) or issue.suspensions) and not kept_dates:
+            self._replace_segments(task, planned)
             before = _span(task, self.calendar)
             if (task.start, task.duration) != (planned.start, planned.duration) and planned.start is not None:
                 element.set("start", planned.start.isoformat())
@@ -235,6 +237,23 @@ class _Updater:
             element.set("complete", "100")
         elif (issue.key, "complete") not in kept:
             element.set("complete", str(planned.complete))
+
+    def _replace_segments(self, task: GanTask, planned: PlanTask) -> None:
+        """The parts of an issue split by suspensions are the application's: rewritten at every pull."""
+        old = [child for child in task.children if self.gan.value(child, columns.SEGMENT_OF)]
+        free_ids = [child.id for child in old]
+        for child in old:
+            task.element.remove(child.element)
+        if not planned.has_segments:
+            return
+        next_id = self.gan.next_id()
+        ids = []
+        for _ in planned.children:
+            ids.append(free_ids.pop(0) if free_ids else next_id)
+            next_id = max(next_id, ids[-1]) + 1
+        for index, segment in enumerate(planned.children):
+            successors = [(ids[index + 1], segment.lag)] if segment.next_segment is not None else []
+            self.renderer.write(task.element, segment, ids[index], successors)
 
     def _divergences(self, task: GanTask, issue: JiraIssue, planned: PlanTask) -> None:
         """Jira values the `.gan` does not follow for a to-do issue: reported, never applied."""
@@ -306,7 +325,8 @@ class _Updater:
         existing: set[str],
     ) -> int:
         next_id = max(next_id, self.gan.next_id())
-        element = self.renderer.write(parent, planned, next_id, [])
+        successors = [(next_id + 1, planned.lag)] if planned.next_segment is not None else []
+        element = self.renderer.write(parent, planned, next_id, successors)
         if planned.key:
             elements[planned.key] = element
             added.add(planned.key)

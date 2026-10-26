@@ -225,3 +225,32 @@ def test_flag_appears_in_the_note_and_disappears_when_removed(
     assert "Flagged" not in note
     assert note.startswith("Customer call on Monday")
     assert removed.summary.flags_removed == ["FD-3"]
+
+
+def test_suspension_becomes_segments_with_stable_ids(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    stream_example.issues.remove(stream_example.by_key()["FD-3"])
+    stream_example.add(
+        raw_issue(
+            "FD-3",
+            "Story",
+            "Signed contracts archive",
+            epic="FD-1",
+            status="In Progress",
+            remaining_h=16,
+            history=[("2026-10-19", "In Progress"), ("2026-10-21", "Suspended"), ("2026-10-26", "In Progress")],
+        )
+    )
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    gan = read_gan(store.latest("digital-signature").gan)
+    assert validate(gan.tree) == []
+    fd3 = gan.by_key()["FD-3"]
+    parts = [(p.name, p.start.isoformat(), p.duration) for p in fd3.children]
+    assert parts == [("FD-3 part 1", "2026-10-19", 2), ("FD-3 part 2", "2026-10-26", 5)]
+    assert "Suspended 2026-10-21 → 2026-10-26" in (fd3.element.findtext("notes") or "")
+    ids = [p.id for p in fd3.children]
+
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    again = read_gan(store.latest("digital-signature").gan).by_key()["FD-3"]
+    assert [p.id for p in again.children] == ids  # the parts keep their ids across pulls

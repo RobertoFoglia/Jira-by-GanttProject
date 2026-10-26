@@ -12,6 +12,8 @@ Rules (see CLAUDE.md, "Decisions"):
   ("blocks" links, finish-to-start);
 - completion: 100 for closed issues, otherwise spent / (spent + remaining) from Jira time tracking; summaries average
   their children weighted by duration;
+- suspensions (periods in a suspended status): the leaf becomes a summary of its working segments "part 1",
+  "part 2"…, linked finish-to-start with a lag equal to the pause, so the pause stays empty in the Gantt;
 - summary tasks span their children.
 """
 
@@ -20,9 +22,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import date
 from graphlib import CycleError, TopologicalSorter
+from itertools import pairwise
 from typing import ClassVar
 
-from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue
+from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase
 from jira_gantt.workdays import WorkCalendar
 
 NO_EPIC_GROUP = "No epic"
@@ -46,6 +49,17 @@ class PlanTask:
     estimate_source: str = ""
     jira_estimate_days: int | None = None
     complete: int = 0
+    owner: JiraIssue | None = None  # for a segment: the issue it is a part of
+    next_segment: "PlanTask | None" = None
+    lag: int = 0  # working days of pause before the next segment
+
+    @property
+    def segment_of(self) -> str | None:
+        return self.owner.key if self.owner else None
+
+    @property
+    def has_segments(self) -> bool:
+        return bool(self.children) and all(child.owner is not None for child in self.children)
 
     @property
     def key(self) -> str | None:
@@ -194,8 +208,49 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
         leaf.start = calendar.next_workday(earliest)
         ends[id(leaf)] = calendar.add(leaf.start, leaf.duration)
 
+    for leaf in leaves:
+        if leaf.issue is not None and leaf.issue.suspensions and leaf.start is not None:
+            _split_suspended(leaf, leaf.issue, origin_start, calendar)
+
     for root in plan.roots:
         _summarize(root, calendar)
+
+
+def _split_suspended(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
+    """Working segments of a leaf: its span minus the suspensions (an open one lasts until the start date)."""
+    assert leaf.start is not None  # noqa: S101 - checked by the caller
+    end = calendar.add(leaf.start, leaf.duration)
+    intervals: list[tuple[date, date]] = []
+    cursor = leaf.start
+    for pause in sorted(issue.suspensions, key=lambda s: s.start):
+        pause_end = pause.end or max(origin_start, pause.start)
+        if pause.start >= end:
+            break
+        if pause.start > cursor and calendar.count(cursor, pause.start) > 0:
+            intervals.append((cursor, pause.start))
+        cursor = max(cursor, pause_end)
+    if cursor < end and calendar.count(cursor, end) > 0:
+        intervals.append((cursor, end))
+    if len(intervals) < 2:
+        return
+    segments = []
+    for number, (start, stop) in enumerate(intervals, 1):
+        first_day = calendar.next_workday(start)
+        segments.append(
+            PlanTask(
+                name=f"{issue.key} part {number}",
+                owner=issue,
+                start=first_day,
+                duration=calendar.count(first_day, stop),
+                complete=leaf.complete,
+                estimate_source=leaf.estimate_source,
+            )
+        )
+    for before, after in pairwise(segments):
+        assert before.start is not None and after.start is not None  # noqa: S101 - set just above
+        before.next_segment = after
+        before.lag = calendar.count(calendar.add(before.start, before.duration), after.start)
+    leaf.children = segments
 
 
 def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
@@ -216,7 +271,7 @@ def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calenda
             leaf.start, leaf.duration = started, calendar.count(started, end)
         else:
             leaf.start = calendar.subtract(end, leaf.duration)
-    elif started is not None and issue.current_phase in STARTED_PHASES:
+    elif started is not None and issue.current_phase in STARTED_PHASES | {Phase.SUSPENDED}:
         leaf.start = started
         leaf.duration += calendar.count(started, max(origin_start, started))
 
@@ -270,6 +325,8 @@ def _summarize(task: PlanTask, calendar: WorkCalendar) -> None:
     ends = [calendar.add(c.start, c.duration) for c in task.children if c.start]
     task.start = min(starts)
     task.duration = calendar.count(task.start, max(ends))
+    if task.has_segments:
+        return  # an issue split by suspensions keeps its own estimate source and completion
     task.estimate_source = EstimateSource.SUMMARY
     weight = sum(max(c.duration, 1) for c in task.children)
     task.complete = round(sum(c.complete * max(c.duration, 1) for c in task.children) / weight)

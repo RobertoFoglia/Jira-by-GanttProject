@@ -30,6 +30,7 @@ REMOVED_FROM_PERIMETER: Final = "removed from perimeter"
 GONE_FROM_JIRA: Final = (NO_LONGER_IN_JIRA.lower(), REMOVED_FROM_PERIMETER, "non più in jira")
 RISK_NOTE_TITLE: Final = "At risk"
 FLAG_NOTE_TITLE: Final = "Flagged"
+SUSPENDED_NOTE_TITLE: Final = "Suspended"
 
 
 class BarStatus(StrEnum):
@@ -109,6 +110,17 @@ def flag_note(issue: JiraIssue) -> str | None:
     since = f" since {issue.flagged_at.isoformat()}" if issue.flagged_at else ""
     comment = f": {issue.flag_comment}" if issue.flag_comment else ""
     return f"{FLAG_NOTE_TITLE} ({issue.flag}){since}{comment}"
+
+
+def suspension_notes(issue: JiraIssue) -> list[str]:
+    """One note line per suspension: "Suspended since …" while it lasts, "Suspended … → …" once over."""
+    lines = []
+    for pause in issue.suspensions:
+        if pause.end is None:
+            lines.append(f"{SUSPENDED_NOTE_TITLE} since {pause.start.isoformat()}")
+        else:
+            lines.append(f"{SUSPENDED_NOTE_TITLE} {pause.start.isoformat()} → {pause.end.isoformat()}")
+    return lines
 
 
 def _is_blocked(issue: JiraIssue, issues: dict[str, JiraIssue]) -> bool:

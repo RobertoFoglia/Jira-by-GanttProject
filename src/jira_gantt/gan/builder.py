@@ -196,10 +196,11 @@ class _Builder:
             self._task(tasks, root)
 
     def _task(self, parent: etree._Element, task: PlanTask) -> None:
-        successors = self.successors.get(task.key, []) if task.key else []
-        element = self.renderer.write(
-            parent, task, self.ids[id(task)], [self.ids[id(self.by_key[key])] for key in successors]
-        )
+        keys = self.successors.get(task.key, []) if task.key else []
+        successors = [(self.ids[id(self.by_key[key])], 0) for key in keys]
+        if task.next_segment is not None:
+            successors.append((self.ids[id(task.next_segment)], task.lag))
+        element = self.renderer.write(parent, task, self.ids[id(task)], successors)
         for child in task.children:
             self._task(element, child)
 
@@ -219,14 +220,15 @@ class _Builder:
     def _allocations(self, project: etree._Element) -> None:
         allocations = etree.SubElement(project, "allocations")
         for task in self.plan.walk():
-            if task.is_summary or not (task.issue and task.issue.assignee):
+            issue = task.issue or task.owner
+            if task.is_summary or not (issue and issue.assignee):
                 continue
             etree.SubElement(
                 allocations,
                 "allocation",
                 attrib={
                     "task-id": str(self.ids[id(task)]),
-                    "resource-id": str(self.resources[task.issue.assignee]),
+                    "resource-id": str(self.resources[issue.assignee]),
                     "function": DEFAULT_ROLE,
                     "responsible": "true",
                     "load": "100.0",

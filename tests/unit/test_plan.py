@@ -120,3 +120,39 @@ def test_working_status_is_in_progress_despite_its_done_category(fake_jira: Fake
     task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
     assert task.complete == 0
     assert task.start == date(2026, 10, 19)
+
+
+def test_suspension_splits_the_leaf_into_segments(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue(
+            "T-1",
+            "Task",
+            status="In Progress",
+            remaining_h=16,
+            history=[("2026-10-05", "In Progress"), ("2026-10-08", "Suspended"), ("2026-10-15", "In Progress")],
+        )
+    )
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert task.has_segments
+    parts = [(s.name, s.start, s.duration, s.segment_of) for s in task.children]
+    assert parts == [
+        ("T-1 part 1", date(2026, 10, 5), 3, "T-1"),  # Mon 5 - Wed 7
+        ("T-1 part 2", date(2026, 10, 15), 7, "T-1"),  # Thu 15 - Fri 23: 6 days to the start date + 2 remaining - 1
+    ]
+    assert task.children[0].lag == 5  # Thu 8 - Wed 14
+    assert (task.start, task.duration) == (date(2026, 10, 5), 15)  # the issue spans its parts and the pause
+    assert task.estimate_source == "jira"
+
+
+def test_open_suspension_resumes_on_the_start_date(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    fake_jira.add(
+        raw_issue(
+            "T-1",
+            "Task",
+            status="Suspended",
+            remaining_h=8,
+            history=[("2026-10-12", "In Progress"), ("2026-10-15", "Suspended")],
+        )
+    )
+    task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
+    assert [(s.start, s.duration) for s in task.children] == [(date(2026, 10, 12), 3), (START, 1)]

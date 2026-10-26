@@ -18,6 +18,7 @@ JIRA_ESTIMATE_DAYS: Final = "Jira estimate (days)"
 STARTED_AT: Final = "In progress since"
 UNDER_REVIEW_SINCE: Final = "Under review since"
 RELEASED_ON: Final = "Released on"
+SEGMENT_OF: Final = "Segment of"  # on the parts of an issue split by suspensions: the Jira ID of the issue
 
 # Earlier names of each column, for reading older .gan files
 OLD_NAMES: Final = {
@@ -44,5 +45,6 @@ JIRA_COLUMNS: Final = (
     (JIRA_ESTIMATE_DAYS, "int"),
     (STARTED_AT, "date"),
     (UNDER_REVIEW_SINCE, "date"),
-    (RELEASED_ON, "date"),  # new columns are always appended at the end, so existing ids never change
+    (RELEASED_ON, "date"),
+    (SEGMENT_OF, "text"),  # new columns are always appended at the end, so existing ids never change
 )

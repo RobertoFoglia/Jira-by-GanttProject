@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any
 
-from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase, StatusCategory
+from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase, StatusCategory, Suspension
 from jira_gantt.models.workflow import Workflow
 
 BASE_FIELDS = [
@@ -181,9 +181,25 @@ def apply_history(
     issue.started_at = next((day for day, p in phases if p in STARTED_PHASES), None)
     issue.ready_at = next((day for day, p in phases if p is Phase.READY), None)
     issue.released_at = next((day for day, p in phases if p is Phase.RELEASED), None)
+    issue.suspensions = _suspensions(phases)
     issue.review_since = None
     if issue.current_phase is Phase.IN_REVIEW:
         issue.review_since = next((day for day, p in reversed(phases) if p is Phase.IN_REVIEW), None)
+
+
+def _suspensions(phases: list[tuple[date, Phase]]) -> list[Suspension]:
+    """Periods in a suspended status: from entering it to the first transition to another phase."""
+    periods: list[Suspension] = []
+    current: date | None = None
+    for day, phase in phases:
+        if phase is Phase.SUSPENDED and current is None:
+            current = day
+        elif phase is not Phase.SUSPENDED and current is not None:
+            periods.append(Suspension(start=current, end=day))
+            current = None
+    if current is not None:
+        periods.append(Suspension(start=current))
+    return periods
 
 
 @dataclass(frozen=True)

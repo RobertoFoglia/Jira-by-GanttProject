@@ -10,7 +10,7 @@ from urllib.parse import quote_plus
 from lxml import etree
 
 from jira_gantt.gan import columns, notes
-from jira_gantt.gan.colors import PALETTE, bar_status, flag_note, risk_note, risk_reasons
+from jira_gantt.gan.colors import PALETTE, bar_status, flag_note, risk_note, risk_reasons, suspension_notes
 from jira_gantt.models.jira import JiraIssue
 from jira_gantt.services.plan import PlanTask
 from jira_gantt.workdays import WorkCalendar
@@ -45,6 +45,9 @@ class TaskRenderer:
         self.slug = slug
 
     def color(self, task: PlanTask) -> str:
+        if task.owner is not None:
+            # a segment shows the status of its issue; lateness is the issue's, not of a part already worked
+            task = PlanTask(name=task.name, issue=task.owner)
         return PALETTE[bar_status(task, self.issues, self.today, self.calendar)]
 
     def app_notes(self, task: PlanTask) -> list[str]:
@@ -52,12 +55,16 @@ class TaskRenderer:
         lines = []
         if task.issue is not None and (flag := flag_note(task.issue)):
             lines.append(flag)
+        if task.issue is not None:
+            lines.extend(suspension_notes(task.issue))
         if reasons := risk_reasons(task, self.today, self.calendar):
             lines.extend(risk_note(reasons, self.today).split("\n"))
         return lines
 
     def custom_values(self, task: PlanTask) -> list[tuple[str, str]]:
         issue = task.issue
+        if task.owner is not None:
+            return [(columns.SEGMENT_OF, task.owner.key)]
         if issue is None:
             return []
         values = [
@@ -80,8 +87,10 @@ class TaskRenderer:
         seed = f"{self.jira_url}/browse/{task.key}" if task.key else f"stream:{self.slug}/{task.name}"
         return uuid.uuid5(uuid.NAMESPACE_URL, seed).hex
 
-    def write(self, parent: etree._Element, task: PlanTask, task_id: int, successor_ids: list[int]) -> etree._Element:
-        """The task element without its children tasks, which the caller appends."""
+    def write(
+        self, parent: etree._Element, task: PlanTask, task_id: int, successors: list[tuple[int, int]]
+    ) -> etree._Element:
+        """The task element without its children tasks, which the caller appends; successors are (id, lag)."""
         if task.start is None:
             raise ValueError(f"task without a start date: {task.name}")
         issue = task.issue
@@ -103,8 +112,8 @@ class TaskRenderer:
         element = etree.SubElement(parent, "task", attrib=attrs)
         if app_lines := self.app_notes(task):
             set_notes(element, notes.compose("", app_lines))
-        for successor_id in successor_ids:
-            add_dependency(element, successor_id)
+        for successor_id, lag in successors:
+            add_dependency(element, successor_id, lag)
         for name, value in self.custom_values(task):
             set_custom(element, self.column_ids[name], value)
         return element
@@ -123,11 +132,11 @@ def set_notes(element: etree._Element, text: str) -> None:
     existing.text = etree.CDATA(text)
 
 
-def add_dependency(element: etree._Element, successor_id: int) -> None:
+def add_dependency(element: etree._Element, successor_id: int, lag: int = 0) -> None:
     """A finish-to-start dependency, inside the predecessor, after the notes and before custom values and tasks."""
     if any(d.get("id") == str(successor_id) for d in element.findall("depend")):
         return
-    depend = etree.Element("depend", id=str(successor_id), type=FS_DEPENDENCY, difference="0", hardness="Strong")
+    depend = etree.Element("depend", id=str(successor_id), type=FS_DEPENDENCY, difference=str(lag), hardness="Strong")
     position = next((i for i, child in enumerate(element) if child.tag in ("customproperty", "task")), len(element))
     element.insert(position, depend)
 

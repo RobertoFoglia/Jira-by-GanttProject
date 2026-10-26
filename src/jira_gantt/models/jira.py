@@ -44,6 +44,13 @@ FALLBACK_PHASE = {
 }
 
 
+class Suspension(BaseModel):
+    """A period in a suspended status; `end` is None while the issue is still suspended."""
+
+    start: date
+    end: date | None = None
+
+
 class JiraIssue(BaseModel):
     key: str
     kind: IssueKind
@@ -68,6 +75,7 @@ class JiraIssue(BaseModel):
     review_since: date | None = Field(default=None, description="Start of the current review, if in review now.")
     ready_at: date | None = Field(default=None, description="First transition to a ready status (e.g. Approved).")
     released_at: date | None = Field(default=None, description="First transition to a released status.")
+    suspensions: list[Suspension] = Field(default_factory=list, description="Periods in a suspended status.")
     flag: str | None = Field(default=None, description='Value of the "Flagged" field (e.g. "Impediment"), if flagged.')
     flagged_at: date | None = Field(default=None, description="When the flag was last set.")
     flag_comment: str | None = Field(default=None, description="The comment written with the flag, and only that one.")

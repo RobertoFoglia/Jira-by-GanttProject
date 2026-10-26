@@ -7,7 +7,7 @@ from jira_gantt.gan import build_gan, validate
 from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.plan import build_plan
 from jira_gantt.workdays import WorkCalendar
-from tests.conftest import JIRA_URL, NOW, FakeJira, mapped_issues
+from tests.conftest import JIRA_URL, NOW, FakeJira, mapped_issues, raw_issue
 
 
 @pytest.fixture
@@ -136,3 +136,36 @@ def test_at_risk_task_has_a_note_with_the_reason(document: etree._ElementTree) -
         "[jira-gantt]\nAt risk (computed on 2026-10-22):\n- to estimate"
     )
     assert task(document, "FD-3").find("notes") is None
+
+
+def test_suspended_issue_is_written_as_linked_segments(fake_jira: FakeJira) -> None:
+    from jira_gantt.gan.reader import parse_tree
+
+    fake_jira.add(
+        raw_issue(
+            "T-1",
+            "Task",
+            "Suspended work",
+            status="In Progress",
+            remaining_h=16,
+            assignee="Laura Bianchi",
+            history=[("2026-10-05", "In Progress"), ("2026-10-08", "Suspended"), ("2026-10-15", "In Progress")],
+        )
+    )
+    cal = WorkCalendar()
+    plan = build_plan(mapped_issues(fake_jira), date(2026, 10, 22), cal, hours_per_day=8)
+    stream = StreamDefinition(slug="s", name="S", perimeter=Perimeter(tickets=["FD-1"]), created_at=NOW)
+    tree = build_gan(plan, stream=stream, version=1, created=NOW.date(), jira_url=JIRA_URL, calendar=cal).tree
+    assert validate(tree) == []
+    gan = parse_tree(tree)
+    issue_task = gan.by_key()["T-1"]
+    first, second = issue_task.children
+    assert (first.name, second.name) == ("T-1 part 1", "T-1 part 2")
+    assert gan.value(first, "Segment of") == "T-1"
+    depend = first.element.find("depend")
+    assert depend is not None
+    assert (depend.get("id"), depend.get("difference")) == (str(second.id), "5")
+    assert first.color == second.color == "#1E88E5"  # the color of the issue: in progress
+    assert "Suspended 2026-10-08 → 2026-10-15" in (issue_task.element.findtext("notes") or "")
+    allocated = {a.get("task-id") for a in tree.iter("allocation")}
+    assert allocated == {str(first.id), str(second.id)}
