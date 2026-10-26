@@ -10,7 +10,7 @@ from urllib.parse import quote_plus
 from lxml import etree
 
 from jira_gantt.gan import columns, notes
-from jira_gantt.gan.colors import PALETTE, bar_status, risk_note, risk_reasons
+from jira_gantt.gan.colors import PALETTE, bar_status, flag_note, risk_note, risk_reasons
 from jira_gantt.models.jira import JiraIssue
 from jira_gantt.services.plan import PlanTask
 from jira_gantt.workdays import WorkCalendar
@@ -48,9 +48,13 @@ class TaskRenderer:
         return PALETTE[bar_status(task, self.issues, self.today, self.calendar)]
 
     def app_notes(self, task: PlanTask) -> list[str]:
-        """Lines of the application section of the note."""
-        reasons = risk_reasons(task, self.today, self.calendar)
-        return risk_note(reasons, self.today).split("\n") if reasons else []
+        """Lines of the application section of the note: flag first, then the risks."""
+        lines = []
+        if task.issue is not None and (flag := flag_note(task.issue)):
+            lines.append(flag)
+        if reasons := risk_reasons(task, self.today, self.calendar):
+            lines.extend(risk_note(reasons, self.today).split("\n"))
+        return lines
 
     def custom_values(self, task: PlanTask) -> list[tuple[str, str]]:
         issue = task.issue

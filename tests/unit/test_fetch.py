@@ -82,3 +82,20 @@ def test_excluded_epic_keeps_its_stories_without_the_epic(stream_example: FakeJi
     result = fetch_stream_issues(client, Perimeter(tickets=["FD-3"], exclude=["FD-1"]))
     assert set(result.issues) == {"FD-3"}
     assert result.issues["FD-3"].epic_key is None
+
+
+def test_flag_comment_only_for_open_flagged_issues(fake_jira: FakeJira, client: JiraClient) -> None:
+    from datetime import date
+
+    fake_jira.add(
+        raw_issue(
+            "FL-1", "Task", status="In Progress", flag="Impedimento", flag_at="2026-08-03", flag_comment="No VPN"
+        ),
+        raw_issue("FL-2", "Task", status="Released", flag="Impedimento"),
+        raw_issue("FL-3", "Task"),
+    )
+    result = fetch_stream_issues(client, Perimeter(tickets=["FL-1", "FL-2", "FL-3"]))
+    flagged = result.issues["FL-1"]
+    assert (flagged.flag, flagged.flagged_at, flagged.flag_comment) == ("Impedimento", date(2026, 8, 3), "No VPN")
+    assert fake_jira.comment_searches == ["key in (FL-1)"]  # never the comments of other issues
+    assert any("flag still set on closed issues (ignored): FL-2" in w for w in result.warnings)

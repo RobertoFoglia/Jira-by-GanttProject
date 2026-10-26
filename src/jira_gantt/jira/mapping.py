@@ -1,7 +1,7 @@
 """From Jira REST responses to the domain models, keeping only the fields the `.gan` needs."""
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
 from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase, StatusCategory
@@ -26,6 +26,9 @@ BASE_FIELDS = [
 _EPIC_TYPES = {"epic", "epica"}  # Jira instances in Italian name the types "Epica" and "Storia"
 _STORY_TYPES = {"story", "storia", "user story"}
 _EPIC_LINK_SCHEMA = "com.pyxis.greenhopper.jira:gh-epic-link"
+_FLAGGED_NAMES = {"flagged", "contrassegnato"}  # the Agile "Flagged" field, in any language
+_FLAG_MARKER = "(flag)"  # Jira starts the comment written with a flag with "(flag) Flag added"
+_FLAG_COMMENT_WINDOW_S = 120
 
 
 @dataclass(frozen=True)
@@ -34,13 +37,14 @@ class FieldIds:
 
     story_points: str | None
     epic_link: str | None
+    flagged: str | None = None
 
     def requested(self) -> list[str]:
-        return BASE_FIELDS + [f for f in (self.story_points, self.epic_link) if f]
+        return BASE_FIELDS + [f for f in (self.story_points, self.epic_link, self.flagged) if f]
 
 
 def resolve_field_ids(fields: list[dict[str, Any]]) -> FieldIds:
-    story_points = epic_link = None
+    story_points = epic_link = flagged = None
     for field in fields:
         name = str(field.get("name", "")).strip().lower()
         custom = str((field.get("schema") or {}).get("custom", ""))
@@ -48,7 +52,9 @@ def resolve_field_ids(fields: list[dict[str, Any]]) -> FieldIds:
             epic_link = str(field["id"])
         if story_points is None and name in {"story points", "story point", "story point estimate"}:
             story_points = str(field["id"])
-    return FieldIds(story_points=story_points, epic_link=epic_link)
+        if flagged is None and name in _FLAGGED_NAMES:
+            flagged = str(field["id"])
+    return FieldIds(story_points=story_points, epic_link=epic_link, flagged=flagged)
 
 
 def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = None) -> JiraIssue:
@@ -79,6 +85,7 @@ def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = Non
         story_points=fields.get(ids.story_points) if ids.story_points else None,
         blocks=blocks,
         blocked_by=blocked_by,
+        flag=_flag(fields.get(ids.flagged)) if ids.flagged else None,
     )
 
 
@@ -91,6 +98,15 @@ def _kind(issuetype: dict[str, Any]) -> IssueKind:
     if name in _STORY_TYPES:
         return IssueKind.STORY
     return IssueKind.TASK
+
+
+def _flag(value: Any) -> str | None:
+    """The values of the "Flagged" multi-checkbox (e.g. "Impediment"), or None when not flagged."""
+    if not value:
+        return None
+    options = value if isinstance(value, list) else [value]
+    names = [str(o.get("value", "")) if isinstance(o, dict) else str(o) for o in options]
+    return ", ".join(n for n in names if n) or None
 
 
 def _status_category(status: dict[str, Any]) -> StatusCategory:
@@ -168,6 +184,58 @@ def apply_history(
     issue.review_since = None
     if issue.current_phase is Phase.IN_REVIEW:
         issue.review_since = next((day for day, p in reversed(phases) if p is Phase.IN_REVIEW), None)
+
+
+@dataclass(frozen=True)
+class FlagChange:
+    at: datetime
+    author: str
+
+
+def last_flag_added(raw: dict[str, Any]) -> FlagChange | None:
+    """When (and by whom) the "Flagged" field was last set, from the history."""
+    found: FlagChange | None = None
+    for history in (raw.get("changelog") or {}).get("histories") or []:
+        for item in history.get("items") or []:
+            if str(item.get("field", "")).lower() in _FLAGGED_NAMES and item.get("toString"):
+                at = _datetime(history.get("created"))
+                if at is not None and (found is None or at > found.at):
+                    found = FlagChange(at, _author(history.get("author")))
+    return found
+
+
+def flag_comment(comments: list[dict[str, Any]], change: FlagChange) -> str | None:
+    """The comment written together with the flag: same author, within two minutes; Jira's "(flag)" line removed.
+
+    Only this comment is used: the others are never read into the `.gan` or saved.
+    """
+    for comment in comments:
+        at = _datetime(comment.get("created"))
+        if at is None or _author(comment.get("author")) != change.author:
+            continue
+        if abs((at - change.at).total_seconds()) > _FLAG_COMMENT_WINDOW_S:
+            continue
+        lines = str(comment.get("body") or "").strip().splitlines()
+        if lines and lines[0].strip().lower().startswith(_FLAG_MARKER):
+            lines = lines[1:]
+        text = " ".join(line.strip() for line in lines if line.strip())
+        return text or None
+    return None
+
+
+def _author(author: Any) -> str:
+    if not isinstance(author, dict):
+        return ""
+    return str(author.get("name") or author.get("key") or author.get("displayName") or "")
+
+
+def _datetime(value: Any) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.strptime(str(value), "%Y-%m-%dT%H:%M:%S.%f%z")
+    except ValueError:
+        return None
 
 
 def _date(value: Any) -> date | None:

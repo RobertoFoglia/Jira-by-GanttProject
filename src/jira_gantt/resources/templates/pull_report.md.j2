@@ -42,6 +42,18 @@ None.
 None.
 {% endfor %}
 
+## Flags ({{ s.flags_added | length }} added, {{ s.flags_removed | length }} removed)
+
+{% for key, line in s.flags_added %}
+- added — {{ key }}: {{ line }}
+{% endfor %}
+{% for key in s.flags_removed %}
+- removed — {{ key }}: the note no longer reports it
+{% endfor %}
+{% if not s.flags_added and not s.flags_removed %}
+No changes.
+{% endif %}
+
 ## To check: blocked or late ({{ s.red | length }})
 
 {% for status, key, summary in s.red %}

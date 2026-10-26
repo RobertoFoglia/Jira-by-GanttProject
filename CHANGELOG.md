@@ -6,6 +6,8 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Red flag**: open issues flagged on Jira are red, and their note shows the flag, since when and the comment
+  written with it (the only comment ever read); the line goes away when the flag is removed.
 - **Pull from Jira** (`jira-gantt pull`): a new version built on the latest `.gan`, with a "Before pull" baseline;
   tasks matched only by Jira ID; names, columns and the dates of started or closed issues follow Jira, to-do dates and
   manual work stay; new issues added, gone ones marked; stops on planning changes not yet pushed unless `--merge`.

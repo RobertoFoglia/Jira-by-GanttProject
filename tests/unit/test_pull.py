@@ -190,3 +190,38 @@ def test_older_italian_columns_are_renamed_with_the_same_ids(
     names = {p.get("id"): p.get("name") for p in gan.project.iter("taskproperty") if p.get("type") == "custom"}
     assert (names["tpc0"], names["tpc2"]) == ("Jira ID", "Status")
     assert task(gan, "FD-3") is not None  # still matched through the renamed column
+
+
+def test_flag_appears_in_the_note_and_disappears_when_removed(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", note="Customer call on Monday")
+    fd3 = stream_example.by_key()["FD-3"]
+    stream_example.issues.remove(fd3)
+    stream_example.add(
+        raw_issue(
+            "FD-3",
+            "Story",
+            "Signed contracts archive",
+            epic="FD-1",
+            original_h=24,
+            flag="Impedimento",
+            flag_at="2026-10-27",
+            flag_comment="Storage not available",
+        )
+    )
+    flagged = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    gan = read_gan(store.latest("digital-signature").gan)
+    note = task(gan, "FD-3").findtext("notes") or ""
+    assert note.startswith("Customer call on Monday")
+    assert "Flagged (Impedimento) since 2026-10-27: Storage not available" in note
+    assert task(gan, "FD-3").get("color") == "#E53935"  # red: blocked
+    assert flagged.summary.flags_added[0][0] == "FD-3"
+
+    stream_example.issues.remove(stream_example.by_key()["FD-3"])
+    stream_example.add(fd3)
+    removed = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    note = task(read_gan(store.latest("digital-signature").gan), "FD-3").findtext("notes") or ""
+    assert "Flagged" not in note
+    assert note.startswith("Customer call on Monday")
+    assert removed.summary.flags_removed == ["FD-3"]

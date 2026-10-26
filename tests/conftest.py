@@ -16,7 +16,15 @@ from keyring.backend import KeyringBackend
 
 from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
-from jira_gantt.jira.mapping import FieldIds, apply_history, status_categories, status_transitions, to_issue
+from jira_gantt.jira.mapping import (
+    FieldIds,
+    apply_history,
+    flag_comment,
+    last_flag_added,
+    status_categories,
+    status_transitions,
+    to_issue,
+)
 from jira_gantt.models.jira import JiraIssue
 from jira_gantt.models.workflow import Workflow
 
@@ -24,6 +32,7 @@ JIRA_URL = "http://jira.test:8080"
 TOKEN = "test-secret-123"
 EPIC_LINK = "customfield_10100"
 STORY_POINTS = "customfield_10002"
+FLAGGED = "customfield_10200"
 NOW = datetime(2026, 10, 22, 10, 30, tzinfo=ROME)  # Thursday
 STATUS_IDS = {"new": "1", "indeterminate": "3", "done": "6"}
 # Statuses of a real Data Center workflow, with its quirks: "Approved" and "Released" are both done, "Working" is done
@@ -98,6 +107,9 @@ def raw_issue(
     story_points: float | None = None,
     started: str | None = None,
     history: list[tuple[str, str]] | None = None,
+    flag: str | None = None,
+    flag_at: str = "2026-10-20",
+    flag_comment: str | None = None,
 ) -> dict[str, Any]:
     """An issue as /rest/api/2/search of Jira Data Center returns it.
 
@@ -130,6 +142,7 @@ def raw_issue(
         ],
         EPIC_LINK: epic,
         STORY_POINTS: story_points,
+        FLAGGED: [{"value": flag, "id": "10100"}] if flag else None,
     }
     if parent:
         fields["parent"] = {"key": parent, "fields": {"issuetype": {"name": "Story", "subtask": False}}}
@@ -146,6 +159,24 @@ def raw_issue(
         item = {"field": "status", "from": "1", "to": target["id"], "toString": name}
         hour = "17" if name in ("Done", "Approved", "Released") else "09"
         histories.append({"created": f"{day}T{hour}:00:00.000+0200", "items": [item]})
+    if flag:
+        histories.append(
+            {
+                "created": f"{flag_at}T10:00:00.000+0200",
+                "author": {"name": "lbianchi"},
+                "items": [{"field": "Flagged", "fromString": None, "toString": flag}],
+            }
+        )
+        fields["comment"] = {
+            "comments": [
+                {"author": {"name": "mrossi"}, "created": f"{flag_at}T10:00:10.000+0200", "body": "unrelated"},
+                {
+                    "author": {"name": "lbianchi"},
+                    "created": f"{flag_at}T10:00:05.000+0200",
+                    "body": f"(flag) Flag added\n\n{flag_comment}" if flag_comment else "(flag) Flag added",
+                },
+            ]
+        }
     return {"key": key, "fields": fields, "changelog": {"histories": histories}}
 
 
@@ -157,6 +188,7 @@ class FakeJira:
     queries: dict[str, list[str]] = field(default_factory=dict)
     searches: list[str] = field(default_factory=list)
     changelog_searches: list[str] = field(default_factory=list)
+    comment_searches: list[str] = field(default_factory=list)
     user: str = "Mario Rossi"
 
     def add(self, *issues: dict[str, Any]) -> None:
@@ -208,6 +240,11 @@ def fake_jira() -> Iterator[FakeJira]:
                         "schema": {"custom": "com.pyxis.greenhopper.jira:gh-epic-link"},
                     },
                     {"id": STORY_POINTS, "name": "Story Points", "schema": {}},
+                    {
+                        "id": FLAGGED,
+                        "name": "Flagged",
+                        "schema": {"custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes"},
+                    },
                     {"id": "summary", "name": "Summary", "schema": {}},
                 ],
             )
@@ -219,6 +256,8 @@ def fake_jira() -> Iterator[FakeJira]:
             if not isinstance(body.get("validateQuery", True), bool):  # like Data Center: only a boolean in the POST
                 return httpx.Response(400, json={"errorMessages": ["Can not construct instance of java.lang.Boolean"]})
             found = jira.run(body["jql"])
+            if "comment" in body.get("fields", []):
+                jira.comment_searches.append(body["jql"])
             if "changelog" in body.get("expand", []):
                 jira.changelog_searches.append(body["jql"])
             else:  # like Jira: the history only when requested
@@ -282,12 +321,15 @@ def stream_example(fake_jira: FakeJira) -> FakeJira:
 
 def mapped_issues(jira: FakeJira) -> dict[str, JiraIssue]:
     """The fake Jira issues as after collection: mapped with the default workflow, with the dates from the history."""
-    ids = FieldIds(story_points=STORY_POINTS, epic_link=EPIC_LINK)
+    ids = FieldIds(story_points=STORY_POINTS, epic_link=EPIC_LINK, flagged=FLAGGED)
     workflow = Workflow()
     categories = status_categories(STATUSES)
     issues = {}
     for raw in jira.issues:
         issue = to_issue(raw, ids, workflow)
         apply_history(issue, status_transitions(raw), workflow, categories)
+        if issue.flag and (change := last_flag_added(raw)) is not None:
+            issue.flagged_at = change.at.date()
+            issue.flag_comment = flag_comment(raw["fields"].get("comment", {}).get("comments", []), change)
         issues[issue.key] = issue
     return issues

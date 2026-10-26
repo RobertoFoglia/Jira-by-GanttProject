@@ -2,8 +2,8 @@
 
 The first matching rule wins, in this order (see CLAUDE.md, "Bar colors"):
 1. green: closed issue (always wins);
-2. red, blocked: a "blocked" status, or an issue already in progress with an "is blocked by" link to an open issue of
-   the stream (for a to-do issue that link is just the planning dependency);
+2. red, blocked: flagged on Jira (e.g. "Impediment"), a "blocked" status, or an issue already in progress with an
+   "is blocked by" link to an open issue of the stream (for a to-do issue that link is just the planning dependency);
 3. red, late: the last day of the task falls after the Jira due date, or is already past;
 4. blue: in progress or in review; 5. grey: to do or suspended.
 Tasks without an issue, discarded issues and issues no longer in Jira: light grey.
@@ -29,6 +29,7 @@ REMOVED_FROM_PERIMETER: Final = "removed from perimeter"
 # status prefixes written by `pull` for issues outside the stream (plus the old Italian one)
 GONE_FROM_JIRA: Final = (NO_LONGER_IN_JIRA.lower(), REMOVED_FROM_PERIMETER, "non più in jira")
 RISK_NOTE_TITLE: Final = "At risk"
+FLAG_NOTE_TITLE: Final = "Flagged"
 
 
 class BarStatus(StrEnum):
@@ -101,7 +102,18 @@ def risk_note(reasons: list[str], today: date) -> str:
     return "\n".join([f"{RISK_NOTE_TITLE} (computed on {today.isoformat()}):", *(f"- {r}" for r in reasons)])
 
 
+def flag_note(issue: JiraIssue) -> str | None:
+    """The note line of an open flagged issue: flag value, since when, and the comment written with the flag."""
+    if not issue.flag or issue.is_done:
+        return None
+    since = f" since {issue.flagged_at.isoformat()}" if issue.flagged_at else ""
+    comment = f": {issue.flag_comment}" if issue.flag_comment else ""
+    return f"{FLAG_NOTE_TITLE} ({issue.flag}){since}{comment}"
+
+
 def _is_blocked(issue: JiraIssue, issues: dict[str, JiraIssue]) -> bool:
+    if issue.flag:
+        return True
     if any(word in issue.status.lower() for word in BLOCKED_STATUS_WORDS):
         return True
     if issue.current_phase not in STARTED_PHASES:

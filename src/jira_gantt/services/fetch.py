@@ -14,7 +14,10 @@ from jira_gantt.jira.client import JiraClient
 from jira_gantt.jira.errors import JiraRequestError
 from jira_gantt.jira.mapping import (
     FieldIds,
+    FlagChange,
     apply_history,
+    flag_comment,
+    last_flag_added,
     resolve_field_ids,
     status_categories,
     status_transitions,
@@ -63,6 +66,7 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Work
     collector.exclude(excluded)
     seeds = [key for key in seeds if key in collector.issues]
     collector.add_history(status_categories(client.statuses()))
+    collector.add_flag_comments()
     collector.check_workflow()
     if ids.epic_link is None:
         collector.warnings.append('"Epic Link" field not found: the epic → story hierarchy uses the parent field')
@@ -74,6 +78,7 @@ class _Collector:
         self.client = client
         self.ids = ids
         self.workflow = workflow
+        self.flag_changes: dict[str, FlagChange] = {}
         self.fields = ids.requested()
         self.issues: dict[str, JiraIssue] = {}
         self.warnings: list[str] = []
@@ -107,6 +112,22 @@ class _Collector:
                 issue = self.issues.get(str(raw["key"]))
                 if issue is not None:
                     apply_history(issue, status_transitions(raw), self.workflow, categories)
+                    if issue.flag and (change := last_flag_added(raw)) is not None:
+                        issue.flagged_at = change.at.date()
+                        self.flag_changes[issue.key] = change
+
+    def add_flag_comments(self) -> None:
+        """The comment written with the flag, for open flagged issues only; other comments are ignored."""
+        open_flagged = [k for k, i in self.issues.items() if i.flag and not i.is_done and k in self.flag_changes]
+        for batch in _batches(open_flagged, BATCH):
+            for raw in self.client.search(JQL_BY_KEY.format(keys=", ".join(batch)), ["comment"], lenient=True):
+                key = str(raw["key"])
+                comments = ((raw.get("fields") or {}).get("comment") or {}).get("comments") or []
+                if key in self.issues:
+                    self.issues[key].flag_comment = flag_comment(comments, self.flag_changes[key])
+        stale = sorted(k for k, i in self.issues.items() if i.flag and i.is_done)
+        if stale:
+            self.warnings.append(f"flag still set on closed issues (ignored): {', '.join(stale)}")
 
     def check_workflow(self) -> None:
         """Warns once per status that is missing from the workflow or contradicts its Jira category."""

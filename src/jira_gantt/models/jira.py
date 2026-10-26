@@ -68,6 +68,9 @@ class JiraIssue(BaseModel):
     review_since: date | None = Field(default=None, description="Start of the current review, if in review now.")
     ready_at: date | None = Field(default=None, description="First transition to a ready status (e.g. Approved).")
     released_at: date | None = Field(default=None, description="First transition to a released status.")
+    flag: str | None = Field(default=None, description='Value of the "Flagged" field (e.g. "Impediment"), if flagged.')
+    flagged_at: date | None = Field(default=None, description="When the flag was last set.")
+    flag_comment: str | None = Field(default=None, description="The comment written with the flag, and only that one.")
 
     @model_validator(mode="after")
     def _default_phase(self) -> Self:

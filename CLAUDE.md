@@ -80,6 +80,7 @@ dependencies, task names and manual tasks. Therefore:
 | Baselines | always kept, including "Stream created"; a new one is created from the previous version, on request, named `Week YYYY-Www` (to be confirmed whether it becomes automatic at the first export of the week) |
 | Jira columns in the `.gan` | Jira ID (the issue key, e.g. PROJ-123), Type, Status, Assignee, Story points, Jira due date, Estimate source, Jira estimate (days), In progress since, Under review since, Released on: `tpc0`…`tpc10`. New columns are always **appended at the end**, so existing ids never change. Visible by default, in this order: Jira ID, Name, Notes (`tpd15`), Duration (`tpd6`), Begin date, End date, Status, Assignee. Default GanttProject columns (`tpd0`…`tpd18`, `TaskDefaultColumn`) can be shown in the view without a `taskproperty` definition |
 | Bar colors | from the **issue status** (`gan/colors.py`), first matching rule: **green** `#43A047` closed (always wins) → **red** `#E53935` blocked (status "blocked/bloccato/impedito", or an in-progress issue with an open "is blocked by" in the stream; for a to-do issue that link is just the dependency) or late (last day after the Jira due date, or already past) → **blue** `#1E88E5` in progress or in review → **grey** `#9E9E9E` to do or suspended. Light grey `#CFD8DC` for groups without an issue, discarded issues and issues no longer in Jira. The phases come from the stream workflow. "Today" = date of the version. **At risk has no color**: the reasons (to estimate; Jira due date within 5 working days) go into the **task note**, which starts with "At risk (computed on YYYY-MM-DD):". Legend, red issues and at-risk issues with their reasons in the `.diff.md`. In `update` the color is recomputed only if it is still a palette color: a color chosen by hand in GanttProject wins |
+| Red flag | an open issue flagged on Jira (`Flagged`, e.g. "Impedimento") is **red** (blocked) and its note gets "Flagged (<value>) since YYYY-MM-DD: <flag comment>" in the application section; when the flag is removed the line disappears. The pull report lists flags added and removed; flags left on closed issues are ignored and listed as warnings |
 | Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
 | `.gan` → Jira import | writes back to Jira **only the due date and the estimate** of tasks with a "Jira ID": task end → `duedate`, duration → estimate. The `.gan` is compared with its `.export.json`; only what changed is written |
 | Manual tasks (no key) | they stay only in the Gantt; the import does not create issues |
@@ -293,8 +294,11 @@ The project calls Jira **itself**, with its own REST client.
     empty on Jira, so it stays the initial reference;
   - Done issues are not touched.
 - **Downloaded fields, only these**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee,
-  duedate, resolutiondate, timeoriginalestimate, timeestimate, timespent` plus the ids of Story Points and Epic Link. No
-  description, comments or attachments: the `.gan` does not need them.
+  duedate, resolutiondate, timeoriginalestimate, timeestimate, timespent` plus the ids of Story Points, Epic Link and
+  Flagged. No description or attachments: the `.gan` does not need them.
+- **Comments: only the flag comment.** The `comment` field is requested only for open flagged issues, and only the
+  comment written together with the flag (same author, within two minutes of the change of `Flagged`, Jira's
+  "(flag) Flag added" line removed) is kept, in the task note and in `export.json`. Every other comment is ignored.
 - **Status history**: only for issues already started or closed, with `expand=changelog` and the `status` field only;
   only the first transition to a status of the "In Progress" category is read (status ids from
   `GET /rest/api/2/status`).

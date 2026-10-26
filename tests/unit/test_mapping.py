@@ -115,3 +115,23 @@ def test_review_since_is_the_start_of_the_current_review() -> None:
     issue = to_issue(raw, IDS, workflow)
     apply_history(issue, status_transitions(raw), workflow, status_categories(STATUSES))
     assert (issue.started_at, issue.review_since) == (date(2026, 8, 3), date(2026, 10, 1))
+
+
+def test_flag_value_date_and_only_the_flag_comment() -> None:
+    from jira_gantt.jira.mapping import flag_comment, last_flag_added
+    from tests.conftest import FLAGGED
+
+    raw = raw_issue("FD-7", "Story", flag="Impedimento", flag_at="2026-08-03", flag_comment="Waiting for the VPN")
+    issue = to_issue(raw, FieldIds(story_points=None, epic_link=None, flagged=FLAGGED))
+    assert issue.flag == "Impedimento"
+    change = last_flag_added(raw)
+    assert change is not None
+    assert (change.at.date(), change.author) == (date(2026, 8, 3), "lbianchi")
+    comments = raw["fields"]["comment"]["comments"]
+    assert flag_comment(comments, change) == "Waiting for the VPN"  # "(flag)" line removed, other comments ignored
+    assert flag_comment([c for c in comments if c["author"]["name"] != "lbianchi"], change) is None
+
+
+def test_flagged_field_is_found_in_any_language() -> None:
+    ids = resolve_field_ids([{"id": "customfield_9", "name": "Contrassegnato", "schema": {}}])
+    assert ids.flagged == "customfield_9"

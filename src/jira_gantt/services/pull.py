@@ -20,6 +20,7 @@ from jira_gantt.gan import GanValidationError, columns, notes, validate
 from jira_gantt.gan.builder import DEFAULT_ROLE, GanDocument
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
+    FLAG_NOTE_TITLE,
     GONE_FROM_JIRA,
     NO_LONGER_IN_JIRA,
     PALETTE,
@@ -75,6 +76,8 @@ class PullSummary:
     rekeyed: list[tuple[str, str]] = field(default_factory=list)
     divergences: list[tuple[str, str]] = field(default_factory=list)
     kept_changes: list[str] = field(default_factory=list)
+    flags_added: list[tuple[str, str]] = field(default_factory=list)
+    flags_removed: list[str] = field(default_factory=list)
     red: list[tuple[str, str, str]] = field(default_factory=list)
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
@@ -367,7 +370,14 @@ class _Updater:
             if task.color.lower() in APPLICATION_COLORS or not task.color:
                 task.element.set("color", self.renderer.color(proxy))
             note = task.note
-            set_notes(task.element, notes.compose(note.user_text, self.renderer.app_notes(proxy)))
+            app_lines = self.renderer.app_notes(proxy)
+            set_notes(task.element, notes.compose(note.user_text, app_lines))
+            was_flagged = any(line.startswith(FLAG_NOTE_TITLE) for line in note.app_lines)
+            flag_line = next((line for line in app_lines if line.startswith(FLAG_NOTE_TITLE)), None)
+            if flag_line and not was_flagged:
+                self.summary.flags_added.append((key, flag_line))
+            elif was_flagged and not flag_line:
+                self.summary.flags_removed.append(key)
             if issue is None:
                 continue
             status = bar_status(proxy, self.issues, self.today, self.calendar)
