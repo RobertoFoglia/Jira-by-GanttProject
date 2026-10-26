@@ -1,0 +1,242 @@
+"""Push: the planning decided in the latest `.gan` written back to Jira, always in two steps.
+
+1. Preview, without writes: for every task with a Jira ID whose issue is not over (ready, released, discarded), the
+   values the Gantt would write compared with the current ones on Jira:
+   - start → Target start and Start Date; end (last working day, the end in GanttProject is exclusive) → Due date
+     and Target end;
+   - only for issues without child issues: remaining estimate = working days × (100 − % complete) / 100 × hours per
+     day; the original estimate only if empty on Jira. Stories with sub-tasks get dates only, so Jira does not count
+     the estimates twice.
+   Values changed on Jira since the last pull are marked: the `.gan` wins anyway. Issues still "to estimate" with
+   the provisional duration the application gave them are skipped: missing estimates are never invented, they are
+   pushed once planned by hand.
+2. Apply, after confirmation: one issue at a time, then a log `push-YYYY-MM-DD-vNNN.md` and the planning written
+   (`.json`), which the next pull uses to know that these changes are on Jira.
+"""
+
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+
+from jira_gantt.config import Settings
+from jira_gantt.gan import columns
+from jira_gantt.gan.reader import GanFile, GanTask, read_gan
+from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
+from jira_gantt.jira.errors import JiraError
+from jira_gantt.jira.mapping import FieldIds, resolve_field_ids, status_category
+from jira_gantt.models.jira import DONE_PHASES, JiraIssue
+from jira_gantt.models.snapshot import JiraSnapshot
+from jira_gantt.models.version import PushRecord
+from jira_gantt.services.fetch import BATCH, JQL_BY_KEY
+from jira_gantt.services.plan import EstimateSource
+from jira_gantt.services.streams import StreamStore, VersionFiles, write_new
+from jira_gantt.services.versions import planning_base, planning_state
+from jira_gantt.workdays import WorkCalendar
+
+
+@dataclass(frozen=True)
+class PushChange:
+    key: str
+    field: str
+    jira_value: str
+    new_value: str
+    changed_on_jira: bool = False
+
+
+@dataclass
+class PushPreview:
+    slug: str
+    version: VersionFiles
+    fields: PlanningFields
+    changes: list[PushChange] = field(default_factory=list)
+    updates: dict[str, PlanningUpdate] = field(default_factory=dict)
+    skipped: list[tuple[str, str]] = field(default_factory=list)
+    missing_fields: list[str] = field(default_factory=list)
+
+    @property
+    def issues(self) -> list[str]:
+        return list(self.updates)
+
+
+@dataclass(frozen=True)
+class PushResult:
+    log: str
+    written: list[str]
+    failed: list[tuple[str, str]]
+
+
+def preview_push(slug: str, *, client: JiraClient, settings: Settings) -> PushPreview:
+    store = StreamStore(settings.streams_dir)
+    definition = store.load(slug)
+    version = store.latest(slug)
+    gan = read_gan(version.gan)
+    ids = resolve_field_ids(client.fields())
+    fields = PlanningFields(target_start=ids.target_start, target_end=ids.target_end, start_date=ids.start_date)
+    preview = PushPreview(slug, version, fields)
+    preview.missing_fields = [
+        name
+        for name, field_id in (
+            ("Target start", ids.target_start),
+            ("Target end", ids.target_end),
+            ("Start Date", ids.start_date),
+        )
+        if field_id is None
+    ]
+    snapshot = _snapshot(version)
+    base = planning_base(store, slug, version, gan)
+    current = _current(client, list(gan.by_key()), ids)
+    calendar = WorkCalendar()
+    for key, task in gan.by_key().items():
+        raw = current.get(key)
+        if raw is None:
+            preview.skipped.append((key, "not found on Jira"))
+            continue
+        status = raw.get("status") or {}
+        phase = definition.workflow.phase_of(str(status.get("name", "")), status_category(status))
+        if phase in DONE_PHASES:
+            preview.skipped.append((key, f"{phase.value}: not touched"))
+            continue
+        source = gan.value(task, columns.ESTIMATE_SOURCE)
+        planned = base.get(key)
+        # without a reference (older versions) the duration cannot be told apart from the provisional one
+        untouched = planned is None or (planned.start, planned.duration) == (task.start, task.duration)
+        if EstimateSource.OLD_NAMES.get(source, source) == EstimateSource.TO_ESTIMATE and untouched:
+            preview.skipped.append((key, "to estimate: provisional duration, plan it in the Gantt first"))
+            continue
+        _compare(preview, key, task, gan, raw, ids, snapshot.get(key), calendar, settings.hours_per_day)
+    return preview
+
+
+def apply_push(preview: PushPreview, *, client: JiraClient, settings: Settings, now: datetime) -> PushResult:
+    store = StreamStore(settings.streams_dir)
+    written: list[str] = []
+    failed: list[tuple[str, str]] = []
+    for key, update in preview.updates.items():
+        try:
+            client.update_planning(key, update, preview.fields)
+            written.append(key)
+        except JiraError as exc:
+            failed.append((key, str(exc)))
+
+    gan = read_gan(preview.version.gan)
+    state = planning_state(gan)
+    base = planning_base(store, preview.slug, preview.version, gan)
+    for key, _ in failed:  # not on Jira: the next pull must still see them as changes not pushed
+        if key in base:
+            state[key] = base[key]
+        else:
+            state.pop(key, None)
+    log_path, record_path = store.next_push_files(preview.slug, now.date(), preview.version.number)
+    record = PushRecord(stream=preview.slug, version=preview.version.number, pushed_at=now, tasks=state)
+    write_new(record_path, record.model_dump_json(indent=2).encode("utf-8"))
+    write_new(log_path, _log(preview, now, written, failed).encode("utf-8"))
+    return PushResult(str(log_path), written, failed)
+
+
+def _current(client: JiraClient, keys: list[str], ids: FieldIds) -> dict[str, dict[str, Any]]:
+    wanted = ["status", "duedate", "timeestimate", "timeoriginalestimate"]
+    wanted += [i for i in (ids.target_start, ids.target_end, ids.start_date) if i]
+    found: dict[str, dict[str, Any]] = {}
+    for start in range(0, len(keys), BATCH):
+        batch = keys[start : start + BATCH]
+        for raw in client.search(JQL_BY_KEY.format(keys=", ".join(batch)), wanted, lenient=True):
+            found[str(raw["key"])] = raw.get("fields") or {}
+    return found
+
+
+def _snapshot(version: VersionFiles) -> dict[str, JiraIssue]:
+    if not version.snapshot.exists():
+        return {}
+    snapshot = JiraSnapshot.model_validate_json(version.snapshot.read_bytes())
+    return {issue.key: issue for issue in snapshot.issues}
+
+
+def _compare(
+    preview: PushPreview,
+    key: str,
+    task: GanTask,
+    gan: GanFile,
+    raw: dict[str, Any],
+    ids: FieldIds,
+    read: JiraIssue | None,
+    calendar: WorkCalendar,
+    hours_per_day: int,
+) -> None:
+    segments = [child for child in task.children if gan.value(child, columns.SEGMENT_OF)]
+    has_child_issues = len(segments) < len(task.children)
+    last_day = calendar.previous_workday(calendar.add(task.start, task.duration)) if task.duration > 0 else task.start
+    work_days = sum(s.duration for s in segments) if segments else task.duration
+
+    values: dict[str, Any] = {}
+    changes: list[PushChange] = []
+
+    def check(name: str, attribute: str, jira: str, new: str, changed_on_jira: bool = False) -> None:
+        if jira != new:
+            changes.append(PushChange(key, name, jira or "-", new, changed_on_jira))
+            values[attribute] = new
+
+    jira_due = str(raw.get("duedate") or "")
+    read_due = read.due_date.isoformat() if read and read.due_date else ""
+    check("Due date", "due_date", jira_due, last_day.isoformat(), read is not None and jira_due != read_due)
+    for name, attribute, field_id, new in (
+        ("Target start", "target_start", ids.target_start, task.start),
+        ("Target end", "target_end", ids.target_end, last_day),
+        ("Start Date", "start_date", ids.start_date, task.start),
+    ):
+        if field_id:
+            check(name, attribute, str(raw.get(field_id) or "")[:10], new.isoformat())
+    if not has_child_issues:
+        remaining = round(work_days * (100 - task.complete) / 100 * hours_per_day)
+        jira_remaining = raw.get("timeestimate")
+        read_remaining = read.remaining_estimate_s if read else None
+        check(
+            "Remaining estimate",
+            "remaining_hours",
+            f"{round(jira_remaining / 3600)}h" if jira_remaining is not None else "",
+            f"{remaining}h",
+            read is not None and jira_remaining != read_remaining,
+        )
+        if not raw.get("timeoriginalestimate"):
+            check("Original estimate", "original_hours", "", f"{work_days * hours_per_day}h")
+
+    if not changes:
+        return
+    preview.changes.extend(changes)
+    preview.updates[key] = PlanningUpdate(
+        due_date=_day(values.get("due_date")),
+        target_start=_day(values.get("target_start")),
+        target_end=_day(values.get("target_end")),
+        start_date=_day(values.get("start_date")),
+        remaining_hours=_hours(values.get("remaining_hours")),
+        original_hours=_hours(values.get("original_hours")),
+    )
+
+
+def _day(value: str | None) -> date | None:
+    return date.fromisoformat(value) if value else None
+
+
+def _hours(value: str | None) -> int | None:
+    return int(value.removesuffix("h")) if value else None
+
+
+def _log(preview: PushPreview, now: datetime, written: list[str], failed: list[tuple[str, str]]) -> str:
+    lines = [
+        f"# Push of {preview.slug} {preview.version.label} — {now:%Y-%m-%d %H:%M}",
+        "",
+        f"Issues written: {len(written)}; failed: {len(failed)}.",
+        "",
+        "| Issue | Field | Jira before | Written | Note |",
+        "|---|---|---|---|---|",
+    ]
+    for change in preview.changes:
+        if change.key in written:
+            note = "changed on Jira after the last pull: overwritten" if change.changed_on_jira else ""
+            lines.append(f"| {change.key} | {change.field} | {change.jira_value} | {change.new_value} | {note} |")
+    if failed:
+        lines += ["", "## Failed", ""]
+        lines += [f"- {key}: {error}" for key, error in failed]
+    if preview.skipped:
+        lines += ["", "## Not touched", ""]
+        lines += [f"- {key}: {reason}" for key, reason in preview.skipped]
+    return "\n".join(lines) + "\n"

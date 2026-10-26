@@ -34,6 +34,21 @@ The result is in `streams/<slug>/`:
 | `<slug>-v001-YYYY-MM-DD.export.json` | the Jira snapshot used for that version |
 | `<slug>-v001-YYYY-MM-DD.diff.md` | the report: color legend, blocked, late and at-risk issues, issues to estimate, external dependencies, warnings |
 
+## Following a stream
+
+```bash
+uv run jira-gantt pull digital-signature          # new version with the Jira updates ("Before pull" baseline)
+uv run jira-gantt push digital-signature          # preview of the planning to write to Jira
+uv run jira-gantt push digital-signature --apply  # write it, after confirmation
+uv run jira-gantt versions digital-signature      # versions, baselines, pushes
+uv run jira-gantt rollback digital-signature v003 # a new version identical to v003
+uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signature"   # change the perimeter
+```
+
+Plan in GanttProject on the latest version (open it with Project → Open). The `.gan` is the source of truth: a pull
+never overrides the planning of to-do issues, and a pull stops if planning changes were not pushed yet (`--merge` to
+keep them).
+
 Jira data (issue types, statuses, summaries) can be in any language; the application itself is in English.
 
 ## Development

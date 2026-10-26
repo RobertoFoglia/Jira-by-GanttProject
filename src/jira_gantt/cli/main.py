@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 from pydantic import ValidationError
 from rich.console import Console
+from rich.table import Table
 
 from jira_gantt import __version__, clock
 from jira_gantt.config import ConfigError, Settings, load_settings
@@ -20,6 +21,7 @@ from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
 from jira_gantt.services.pull import pull_stream
+from jira_gantt.services.push import apply_push, preview_push
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.versions import list_versions, rollback
 
@@ -218,6 +220,44 @@ def pull(
     )
     console.print(f"  baseline: {s.baseline}")
     console.print(f"  report: {result.gan.report}")
+
+
+@app.command("push")
+def push(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    apply: Annotated[bool, typer.Option("--apply", help="Write to Jira after the preview and a confirmation.")] = False,
+    yes: Annotated[bool, typer.Option("--yes", help="With --apply: do not ask for confirmation.")] = False,
+) -> None:
+    """Writes the planning of the latest .gan to Jira: preview first, then --apply. Due dates, Target start/end,
+    Start Date and remaining estimate only."""
+    settings = _settings()
+    with _errors(), open_client(settings) as client:
+        preview = preview_push(slug, client=client, settings=settings)
+        table = Table(title=f"Push of {slug} {preview.version.label} to Jira")
+        for column in ("Issue", "Field", "On Jira", "From the Gantt", "Note"):
+            table.add_column(column)
+        for change in preview.changes:
+            note = "changed on Jira after the last pull" if change.changed_on_jira else ""
+            table.add_row(change.key, change.field, change.jira_value, change.new_value, note)
+        console.print(table)
+        console.print(f"issues to update: {len(preview.issues)}; not touched: {len(preview.skipped)}")
+        if preview.missing_fields:
+            console.print(f"fields missing on this Jira, not written: {', '.join(preview.missing_fields)}")
+        if not preview.issues:
+            console.print("Nothing to write: Jira already has the planning of the .gan.")
+            return
+        if not apply:
+            console.print("Preview only: nothing written. Run again with --apply to write to Jira.")
+            return
+        if not yes and not typer.confirm(f"Write {len(preview.issues)} issues to Jira?"):
+            console.print("Nothing written.")
+            raise typer.Exit(1)
+        result = apply_push(preview, client=client, settings=settings, now=clock.now())
+    console.print(f"Written: {len(result.written)}; failed: {len(result.failed)}. Log: {result.log}")
+    for key, error in result.failed:
+        console.print(f"  [red]{key}[/red]: {error}")
+    if result.failed:
+        raise typer.Exit(1)
 
 
 @app.command("versions")

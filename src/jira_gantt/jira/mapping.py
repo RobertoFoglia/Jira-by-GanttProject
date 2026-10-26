@@ -27,6 +27,9 @@ _EPIC_TYPES = {"epic", "epica"}  # Jira instances in Italian name the types "Epi
 _STORY_TYPES = {"story", "storia", "user story"}
 _EPIC_LINK_SCHEMA = "com.pyxis.greenhopper.jira:gh-epic-link"
 _FLAGGED_NAMES = {"flagged", "contrassegnato"}  # the Agile "Flagged" field, in any language
+_TARGET_START_SCHEMA = "com.atlassian.jpo:jpo-custom-field-baseline-start"  # Advanced Roadmaps
+_TARGET_END_SCHEMA = "com.atlassian.jpo:jpo-custom-field-baseline-end"
+_START_DATE_NAMES = {"start date", "data di inizio", "data inizio"}
 _FLAG_MARKER = "(flag)"  # Jira starts the comment written with a flag with "(flag) Flag added"
 _FLAG_COMMENT_WINDOW_S = 120
 
@@ -38,13 +41,16 @@ class FieldIds:
     story_points: str | None
     epic_link: str | None
     flagged: str | None = None
+    target_start: str | None = None
+    target_end: str | None = None
+    start_date: str | None = None
 
     def requested(self) -> list[str]:
         return BASE_FIELDS + [f for f in (self.story_points, self.epic_link, self.flagged) if f]
 
 
 def resolve_field_ids(fields: list[dict[str, Any]]) -> FieldIds:
-    story_points = epic_link = flagged = None
+    story_points = epic_link = flagged = target_start = target_end = start_date = None
     for field in fields:
         name = str(field.get("name", "")).strip().lower()
         custom = str((field.get("schema") or {}).get("custom", ""))
@@ -54,7 +60,20 @@ def resolve_field_ids(fields: list[dict[str, Any]]) -> FieldIds:
             story_points = str(field["id"])
         if flagged is None and name in _FLAGGED_NAMES:
             flagged = str(field["id"])
-    return FieldIds(story_points=story_points, epic_link=epic_link, flagged=flagged)
+        if target_start is None and (custom == _TARGET_START_SCHEMA or name == "target start"):
+            target_start = str(field["id"])
+        if target_end is None and (custom == _TARGET_END_SCHEMA or name == "target end"):
+            target_end = str(field["id"])
+        if start_date is None and name in _START_DATE_NAMES:
+            start_date = str(field["id"])
+    return FieldIds(
+        story_points=story_points,
+        epic_link=epic_link,
+        flagged=flagged,
+        target_start=target_start,
+        target_end=target_end,
+        start_date=start_date,
+    )
 
 
 def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = None) -> JiraIssue:
@@ -64,7 +83,7 @@ def to_issue(raw: dict[str, Any], ids: FieldIds, workflow: Workflow | None = Non
     parent = fields.get("parent") or {}
     blocks, blocked_by = _blocking_links(fields.get("issuelinks") or [])
     status = fields.get("status") or {}
-    category = _status_category(status)
+    category = status_category(status)
     return JiraIssue(
         key=str(raw["key"]),
         kind=kind,
@@ -109,7 +128,8 @@ def _flag(value: Any) -> str | None:
     return ", ".join(n for n in names if n) or None
 
 
-def _status_category(status: dict[str, Any]) -> StatusCategory:
+def status_category(status: dict[str, Any]) -> StatusCategory:
+    """The category of a Jira status; unknown ones (e.g. "undefined") count as new."""
     key = str((status.get("statusCategory") or {}).get("key", "new"))
     try:
         return StatusCategory(key)
@@ -145,7 +165,7 @@ def _epic_key(fields: dict[str, Any], kind: IssueKind, ids: FieldIds) -> str | N
 
 def status_categories(statuses: list[dict[str, Any]]) -> dict[str, StatusCategory]:
     """Status id → Jira category, from `GET /status`."""
-    return {str(status["id"]): _status_category(status) for status in statuses if status.get("id") is not None}
+    return {str(status["id"]): status_category(status) for status in statuses if status.get("id") is not None}
 
 
 @dataclass(frozen=True)

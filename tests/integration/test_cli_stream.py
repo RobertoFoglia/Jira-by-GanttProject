@@ -172,3 +172,21 @@ def test_pull_versions_and_rollback_commands(settings: Settings, stream_example:
     assert "rollback of v001" in listed.output
     assert "pushed: never" in listed.output
     assert runner.invoke(app, ["rollback", "digital-signature", "v009"]).exit_code == 1
+
+
+@pytest.mark.usefixtures("with_token")
+def test_push_command_previews_then_applies(settings: Settings, stream_example: FakeJira) -> None:
+    assert runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"]).exit_code == 0
+    preview = runner.invoke(app, ["push", "digital-signature"])
+    assert preview.exit_code == 0, preview.output
+    assert "Preview only: nothing written" in preview.output
+    assert stream_example.writes == []
+    refused = runner.invoke(app, ["push", "digital-signature", "--apply"], input="n\n")
+    assert refused.exit_code == 1
+    assert stream_example.writes == []
+    applied = runner.invoke(app, ["push", "digital-signature", "--apply", "--yes"])
+    assert applied.exit_code == 0, applied.output
+    assert "failed: 0" in applied.output
+    assert stream_example.writes
+    listed = runner.invoke(app, ["versions", "digital-signature"])
+    assert "pushed: never" not in listed.output

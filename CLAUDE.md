@@ -31,7 +31,7 @@ Each stream has **one `.gan` file representing it**, which evolves through **suc
    tasks.
 4. **Progress is compared week by week** with **baselines**: under each bar GanttProject shows the plan of a previous
    week, red if the task now ends later and green if it ends earlier.
-5. **Due dates and estimates decided in the Gantt are written back to Jira** (`.gan` → Jira import).
+5. **Dates and estimates decided in the Gantt are written back to Jira** (`push`, `.gan` → Jira).
 
 ## Source of truth: the `.gan` file
 
@@ -83,9 +83,9 @@ dependencies, task names and manual tasks. Therefore:
 | Red flag | an open issue flagged on Jira (`Flagged`, e.g. "Impedimento") is **red** (blocked) and its note gets "Flagged (<value>) since YYYY-MM-DD: <flag comment>" in the application section; when the flag is removed the line disappears. The pull report lists flags added and removed; flags left on closed issues are ignored and listed as warnings |
 | Suspensions | periods in a suspended status (from the history: from entering it to the next transition) split the issue into **segments**: the issue task becomes a summary of "<key> part 1", "part 2"…, without a Jira ID but with the "Segment of" column, linked finish-to-start with a lag equal to the pause, so the pause stays empty. An open suspension lasts until the start date of the run, then the remaining work resumes. Segments have the status color of the issue (not lateness); allocations go on the segments; the note lists "Suspended since …" or "Suspended … → …". They belong to the application: every pull rewrites them, reusing their ids |
 | Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
-| `.gan` → Jira import | writes back to Jira **only the due date and the estimate** of tasks with a "Jira ID": task end → `duedate`, duration → estimate. The `.gan` is compared with its `.export.json`; only what changed is written |
-| Manual tasks (no key) | they stay only in the Gantt; the import does not create issues |
-| Conflicts on import | **the `.gan` wins**, even if the issue changed on Jira after the export; the report lists the overwritten Jira values |
+| Push (`.gan` → Jira) | for tasks with a "Jira ID" whose issue is not ready, released or discarded: start → **Target start** and **Start Date**; end (last working day) → **Due date** and **Target end**; for issues without child issues, **remaining estimate = working days (sum of the segments) × (100 − % complete) / 100 × 8h**, original estimate = working days × 8h only if empty on Jira. Stories with sub-tasks get dates only (Jira sums the sub-task estimates). Only values different from the current ones on Jira are written. Issues still "to estimate" with the provisional duration are skipped (estimates are never invented) |
+| Manual tasks (no key) | they stay only in the Gantt; the push does not create issues |
+| Conflicts on push | **the `.gan` wins**, even if the issue changed on Jira after the last pull; preview and log mark the overwritten values |
 
 ## Feature status
 
@@ -94,7 +94,8 @@ dependencies, task names and manual tasks. Therefore:
 | 1 | Creation of a stream from a list of tickets or a JQL, with version `v001` | `stream create` | done (2026-10-22), tested with a fake Jira and on the real Jira |
 | – | Token in the Keychain | `token set / check / delete` | done |
 | – | New version of an existing stream from Jira, merged with the latest one; list of versions; rollback | `pull [--merge]`, `versions`, `rollback` | done (2026-10-26) |
-| – | List of versions, weekly baselines, `.gan` → Jira import | `versions`, `--baseline`, `import` | to do |
+| – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
+| – | Weekly baselines, status report | | to do |
 
 # Technology stack
 
@@ -113,7 +114,7 @@ dependencies, task names and manual tasks. Therefore:
 | Quality | **ruff** (lint and formatting), **mypy** |
 | Our MCP server (phase 2) | **FastMCP**, included in the Python `mcp` SDK |
 | REST API (phase 3) | **FastAPI** (generated OpenAPI, same Pydantic models), SSE for long operations |
-| Jira access | **httpx**: our own REST v2 client, with only the allowed endpoints (reads, plus writing due dates and estimates on import) |
+| Jira access | **httpx**: our own REST v2 client, with only the allowed endpoints (reads, plus writing dates and estimates on pust) |
 | Jira client tests | **respx** (fakes httpx responses: no real Jira calls in tests) |
 | Jira token storage | **keyring**, which uses the Keychain on macOS |
 
@@ -133,14 +134,14 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 - Every feature starts as a **service function** with Pydantic models as input and output, tested with pytest. Then it
   is exposed from the entry points that need it, without duplicating it.
 - **Phase 1, CLI**: single entry point, `uv run jira-gantt <command>`. The core reads Jira itself (`jira/` package) and
-  saves what it downloaded in the version's `.export.json`: it is the snapshot of the read, and the import uses it to
+  saves what it downloaded in the version's `.export.json`: it is the snapshot of the read, and the push uses it to
   find out what changed in the `.gan`.
 - **Phase 2, MCP server**: the same services become tools Claude calls directly (e.g. `fetch_from_jira`,
-  `generate_version`, `create_baseline`, `list_versions`, `differences_report`, `import_preview`); applying the import
+  `generate_version`, `create_baseline`, `list_versions`, `differences_report`, `push_preview`); applying the push
   to Jira always stays an action confirmed by the user.
 - **Phase 3, REST API + UI**: FastAPI exposes the services (e.g. `GET /streams`, `POST /streams`,
   `POST /streams/{slug}/versions`, `GET /streams/{slug}/versions`, `GET /streams/{slug}/versions/{date}/report`,
-  `GET /streams/{slug}/versions/{date}/gan`, `POST /streams/{slug}/import`). The UI (React, Vue or HTMX) uses a
+  `GET /streams/{slug}/versions/{date}/gan`, `POST /streams/{slug}/push`). The UI (React, Vue or HTMX) uses a
   TypeScript client generated from the OpenAPI and receives the progress of long operations through SSE. Added value:
   a Gantt in the browser with **several overlapping baselines**, which GanttProject does not show (e.g. frappe-gantt,
   MIT license).
@@ -166,7 +167,7 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 │       ├── py.typed            typed package (PEP 561)
 │       ├── config.py           settings with pydantic-settings (env JIRA_GANTT_*)
 │       ├── models/             Pydantic models: Jira issues, stream definition, snapshot
-│       ├── services/           CORE: fetch, plan, streams, create_stream, report (later merge, baseline, jira_import)
+│       ├── services/           CORE: fetch, plan, streams, create_stream, report, perimeter, versions, pull, push
 │       ├── gan/                building, columns, colors and XSD validation of the .gan (lxml)
 │       ├── workdays.py         working days and Italian holidays (holidays)
 │       ├── clock.py            current time (replaceable in tests)
@@ -214,8 +215,8 @@ uv run jira-gantt pull digital-signature [--merge]   # reads Jira and adds a ver
 uv run jira-gantt versions digital-signature  # versions with date, origin, tasks, baselines, pushes
 uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
 uv run jira-gantt verify streams/digital-signature/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
-uv run jira-gantt import digital-signature    # preview towards Jira of the latest version (no writes)
-uv run jira-gantt import digital-signature --apply   # writes due dates and estimates, after confirmation
+uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
+uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation
 uv run python -m jira_gantt --help         # same as the jira-gantt command
 uv run pytest                              # tests (--snapshot-update only for intended changes)
 uv run pytest --cov=jira_gantt             # coverage
@@ -225,12 +226,13 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
 
 # Rules
 
-- **Jira is read to generate the `.gan` and written only by the import**, and only `duedate` and estimates of issues
-  already in the `.gan`. No other write: no new issues, no summary, status, assignee, links, comments, transitions or
+- **Jira is read to generate the `.gan` and written only by the push**, and only due date, Target start/end, Start
+  Date and estimates of issues already in the `.gan`. No other write: no new issues, no summary, status, assignee, links, comments, transitions or
   attachments. Only the endpoints and fields listed in "Jira access".
-- **The import always has two steps**: first the preview, without writes (`jira-gantt import <slug>`), then applying
-  it only with `--apply`, after the user's confirmation. Every application leaves a log
-  `streams/<slug>/import-YYYY-MM-DD.md` (issue, field, Jira value before, value written).
+- **The push always has two steps**: first the preview, without writes (`jira-gantt push <slug>`), then applying it
+  only with `--apply`, after the user's confirmation. Every application leaves a log
+  `streams/<slug>/push-YYYY-MM-DD-vNNN.md` (issue, field, Jira value before, value written) and the planning written
+  (`.json`), so the next pull knows it is on Jira. Claude never runs `--apply` without the user's explicit request.
 - **The `.gan` is the source of truth**: Jira data contradicting the plan in the `.gan` never changes it; it goes into
   the report.
 - **The Jira token lives only in the macOS Keychain**, through `keyring`. Never in the repository, in `export.json`, in
@@ -280,15 +282,15 @@ The project calls Jira **itself**, with its own REST client.
     - `GET /rest/api/2/myself`: token check;
     - `GET/POST /rest/api/2/search`: JQL, in pages of 50 with `startAt`. In the POST body `validateQuery` must be a
       boolean on Data Center (`false` for lenient searches by key), not `"warn"`;
-    - `GET /rest/api/2/issue/{key}`: a missing ancestor, or the current value before an import;
-    - `GET /rest/api/2/field`: ids of the instance's "Story Points" and "Epic Link" fields;
+    - `GET /rest/api/2/field`: ids of the instance's "Story Points", "Epic Link", "Flagged", "Target start",
+      "Target end" (by schema, Advanced Roadmaps) and "Start Date" fields;
     - `GET /rest/api/2/status`: statuses with their category, to recognise "In Progress";
     - `GET /rest/api/2/project/{key}`: issue types.
-  - **Only write**: `PUT /rest/api/2/issue/{key}`, with the body limited to `{"fields": {"duedate": "YYYY-MM-DD",
-    "timetracking": {"remainingEstimate": "<n>h"}}}`, plus `originalEstimate` only if empty on Jira. The client
-    rejects any other field. Estimates are written in **hours** (days × 8h), so they do not depend on how many hours
+  - **Only write**: `PUT /rest/api/2/issue/{key}` (`JiraClient.update_planning`), with the body limited to `duedate`,
+    the Target start, Target end and Start Date custom fields and `timetracking` (`remainingEstimate`, plus
+    `originalEstimate` only if empty on Jira). The client builds the body itself and rejects any other field or path. Estimates are written in **hours** (days × 8h), so they do not depend on how many hours
     "1d" is worth in Jira.
-- **Import mapping**:
+- **Push mapping**:
   - the due date is the **last working day** of the task: in GanttProject the end is exclusive, so one working day is
     subtracted;
   - estimate: the **remaining estimate** (`remainingEstimate`) is updated; the **original estimate** is written only if

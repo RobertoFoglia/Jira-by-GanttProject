@@ -8,45 +8,50 @@ Data read from Jira can be in any language (issue types, status and field names,
 relies on stable identifiers (status category, field schema, sub-task flag) and accepts the known names in every
 language where a name is unavoidable.
 
-## Rule 1: Jira is read for the `.gan` and written only by the import, and only due dates and estimates
+## Rule 1: Jira is read for the `.gan` and written only by the push, and only planning fields
 
-- **Read**: to generate the `.gan`.
-- **Write**: only with `jira-gantt import`, which writes back to Jira the changes made by hand in the Gantt, limited to
-  `duedate` and estimates of issues already in the `.gan` ("Jira ID" column). Issues, summary, status, assignee, links,
-  comments, transitions and attachments stay untouched. Manual tasks, without a key, stay only in the Gantt.
+- **Read**: to generate the `.gan` (`stream create`, `pull`).
+- **Write**: only with `jira-gantt push --apply`, which writes back to Jira the planning decided in the Gantt for
+  issues already in the `.gan` ("Jira ID" column). Issues, summary, status, assignee, links, comments, transitions and
+  attachments stay untouched. Manual tasks, without a key, stay only in the Gantt.
 - The `src/jira_gantt/jira/` package exposes only the reads below and one write function,
-  `update_planning(key, duedate, estimates)`, which builds the `PUT` body itself and rejects any other field.
+  `JiraClient.update_planning(key, update, fields)`, which builds the `PUT` body itself and rejects any other field.
 
-### The `.gan` → Jira import
+### The push (`.gan` → Jira)
 
-1. The latest `.gan` version of the stream is compared with its snapshot `<slug>-vNNN-YYYY-MM-DD.export.json`. For each
-   task with a Jira key and not Done:
-   - **due date** = last working day of the task (in GanttProject the end is exclusive);
-   - **estimate** = duration in working days × 8h.
-2. Only what changed compared to the export is written. If the issue changed on Jira in the meantime too, **the `.gan`
-   wins**, and the overwritten Jira value goes into the report.
-3. Without `--apply` it is only a **preview**: a table with issue, field, value on Jira, new value. With `--apply`,
-   after the user's confirmation, issues are written one at a time and the log `streams/<slug>/import-YYYY-MM-DD.md` is
-   saved.
-4. Estimate: the **remaining** one is updated; the **original** one is written only if empty on Jira, so it stays the
-   initial reference (decided on 2026-10-22).
+1. **Preview** (`jira-gantt push <slug>`, no writes): for every task with a Jira ID whose issue is not ready,
+   released or discarded (stream workflow), the values the Gantt would write against the current ones on Jira:
+
+   | Gantt | Jira |
+   |---|---|
+   | start | Target start and Start Date |
+   | end: last working day (in GanttProject the end is exclusive) | Due date and Target end |
+   | working days (sum of the segments) × (100 − % complete) / 100 × 8h, only for issues without child issues | `remainingEstimate` |
+   | working days × 8h, only if empty on Jira | `originalEstimate` |
+
+   Stories with sub-tasks get dates only, because Jira sums the sub-task estimates. Issues still "to estimate" with
+   the provisional duration are skipped: estimates are never invented. Values changed on Jira after the last pull are
+   marked; the `.gan` wins anyway.
+2. **Apply** (`--apply`, after confirmation): one issue at a time; then the log `streams/<slug>/push-YYYY-MM-DD-vNNN.md`
+   and the planning written (`.json`), which the next pull uses to know these changes are on Jira. A failed issue
+   stays a change not pushed.
 
 | Write endpoint | Allowed body |
 |---|---|
-| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "timetracking": {"remainingEstimate": "<n>h"}}}`; `originalEstimate: "<n>h"` is added only if empty on Jira |
+| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "<Target start>": "…", "<Target end>": "…", "<Start Date>": "…", "timetracking": {"remainingEstimate": "<n>h", "originalEstimate": "<n>h"}}}`, each only when it changes; `originalEstimate` only if empty on Jira |
 
 | Read endpoint | Why |
 |---|---|
 | `GET /rest/api/2/myself` | token check (`jira-gantt token check`) |
 | `GET/POST /rest/api/2/search` | JQL: epics, stories and tasks, sub-tasks; `maxResults` 50 with `startAt`. In the POST body Data Center accepts `validateQuery` only as a boolean: `false` for lenient searches by key |
-| `GET /rest/api/2/issue/{key}` | an ancestor (story or epic) missing from the results of a JQL |
-| `GET /rest/api/2/field` | ids of "Story Points" and "Epic Link" in this instance |
+| `GET /rest/api/2/field` | ids of "Story Points", "Epic Link", "Flagged", "Target start", "Target end", "Start Date" in this instance |
 | `GET /rest/api/2/status` | statuses with their category: which ones are "In Progress" |
 | `GET /rest/api/2/project/{key}` | issue types of the project (Epic, Story, Task, Sub-task) |
 
 - **Requested fields, only these**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee,
-  duedate, resolutiondate, timeoriginalestimate, timeestimate, timespent`, plus the ids of Story Points and Epic Link.
-  No description, comments, attachments.
+  duedate, resolutiondate, timeoriginalestimate, timeestimate, timespent`, plus the ids of Story Points, Epic Link and
+  Flagged; the push also reads the current Target start/end and Start Date. No description or attachments.
+- **Comments**: only for open flagged issues, and only the comment written together with the flag is kept.
 - **Status history** (`expand=changelog`, `status` field): only for issues already started or closed, to read the date
   of the first transition to a status of the "In Progress" category, which becomes the start of the task.
 - **Hierarchy** (Data Center):

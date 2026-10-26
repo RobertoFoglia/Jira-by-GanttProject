@@ -1,10 +1,13 @@
 """Jira Data Center REST v2 client, limited to the endpoints the project allows.
 
 Reads: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (JQL search, optionally with the status history).
-Writing due dates and estimates for the import will come with that feature. Any other call is rejected here, before it
-reaches Jira.
+The only write: `PUT /issue/{key}` with planning fields only (`update_planning`): due date, Target start/end, Start
+Date and the time tracking estimates. Any other call or field is rejected here, before it reaches Jira.
 """
 
+import re
+from dataclasses import dataclass
+from datetime import date
 from types import TracebackType
 from typing import Any, Self
 
@@ -25,6 +28,32 @@ _ALLOWED = frozenset(
         ("POST", f"{API}/search"),
     }
 )
+_ISSUE_PATH = re.compile(rf"^{API}/issue/[A-Z][A-Z0-9_]+-\d+$")
+_WRITABLE_FIELDS = frozenset({"duedate", "timetracking"})
+
+
+@dataclass(frozen=True)
+class PlanningUpdate:
+    """The planning fields a push may write; None leaves a field as it is on Jira."""
+
+    due_date: date | None = None
+    target_start: date | None = None
+    target_end: date | None = None
+    start_date: date | None = None
+    remaining_hours: int | None = None
+    original_hours: int | None = None
+
+    def is_empty(self) -> bool:
+        return all(value is None for value in vars(self).values())
+
+
+@dataclass(frozen=True)
+class PlanningFields:
+    """Ids of the custom planning fields of the instance; a missing one is never written."""
+
+    target_start: str | None = None
+    target_end: str | None = None
+    start_date: str | None = None
 
 
 class JiraClient:
@@ -100,10 +129,36 @@ class JiraClient:
             if not batch or start >= int(page.get("total", 0)):
                 return issues
 
+    # -- the only write ------------------------------------------------------------------------------------
+
+    def update_planning(self, key: str, update: PlanningUpdate, ids: PlanningFields) -> None:
+        """Writes due date, Target start/end, Start Date and estimates of one issue; nothing else can be written."""
+        fields: dict[str, Any] = {}
+        if update.due_date is not None:
+            fields["duedate"] = update.due_date.isoformat()
+        for value, field_id in (
+            (update.target_start, ids.target_start),
+            (update.target_end, ids.target_end),
+            (update.start_date, ids.start_date),
+        ):
+            if value is not None and field_id:
+                fields[field_id] = value.isoformat()
+        tracking = {}
+        if update.remaining_hours is not None:
+            tracking["remainingEstimate"] = f"{update.remaining_hours}h"
+        if update.original_hours is not None:
+            tracking["originalEstimate"] = f"{update.original_hours}h"
+        if tracking:
+            fields["timetracking"] = tracking
+        allowed = _WRITABLE_FIELDS | {i for i in (ids.target_start, ids.target_end, ids.start_date) if i}
+        if not fields or not set(fields) <= allowed:
+            raise JiraRequestError(f"write not allowed by the project: {sorted(set(fields) - allowed)}")
+        self._request("PUT", f"{API}/issue/{key}", json={"fields": fields})
+
     # -- transport -------------------------------------------------------------------------------------
 
     def _request(self, method: str, path: str, json: dict[str, Any] | None = None) -> Any:
-        if (method, path) not in _ALLOWED:
+        if (method, path) not in _ALLOWED and not (method == "PUT" and _ISSUE_PATH.match(path)):
             raise JiraRequestError(f"call not allowed by the project: {method} {path}")
         try:
             response = self._http.request(method, path, json=json)
@@ -113,6 +168,8 @@ class JiraClient:
             raise TokenRejectedError()
         if response.status_code >= 400:
             raise JiraRequestError(_error_message(response))
+        if response.status_code == 204 or not response.content:
+            return None
         return response.json()
 
 

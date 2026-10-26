@@ -33,6 +33,9 @@ TOKEN = "test-secret-123"
 EPIC_LINK = "customfield_10100"
 STORY_POINTS = "customfield_10002"
 FLAGGED = "customfield_10200"
+TARGET_START = "customfield_10401"
+TARGET_END = "customfield_10402"
+START_DATE = "customfield_10804"
 NOW = datetime(2026, 10, 22, 10, 30, tzinfo=ROME)  # Thursday
 STATUS_IDS = {"new": "1", "indeterminate": "3", "done": "6"}
 # Statuses of a real Data Center workflow, with its quirks: "Approved" and "Released" are both done, "Working" is done
@@ -189,6 +192,8 @@ class FakeJira:
     searches: list[str] = field(default_factory=list)
     changelog_searches: list[str] = field(default_factory=list)
     comment_searches: list[str] = field(default_factory=list)
+    writes: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    rejected_writes: set[str] = field(default_factory=set)
     user: str = "Mario Rossi"
 
     def add(self, *issues: dict[str, Any]) -> None:
@@ -241,6 +246,18 @@ def fake_jira() -> Iterator[FakeJira]:
                     },
                     {"id": STORY_POINTS, "name": "Story Points", "schema": {}},
                     {
+                        "id": TARGET_START,
+                        "name": "Target start",
+                        "schema": {"custom": "com.atlassian.jpo:jpo-custom-field-baseline-start"},
+                    },
+                    {
+                        "id": TARGET_END,
+                        "name": "Target end",
+                        "schema": {"custom": "com.atlassian.jpo:jpo-custom-field-baseline-end"},
+                    },
+                    {"id": START_DATE, "name": "Start Date", "schema": {"type": "date"}},
+                    {"id": "customfield_10806", "name": "Test Start Date", "schema": {"type": "date"}},
+                    {
                         "id": FLAGGED,
                         "name": "Flagged",
                         "schema": {"custom": "com.atlassian.jira.plugin.system.customfieldtypes:multicheckboxes"},
@@ -269,6 +286,26 @@ def fake_jira() -> Iterator[FakeJira]:
         router.get("/rest/api/2/field").mock(side_effect=fields)
         router.get("/rest/api/2/status").mock(return_value=httpx.Response(200, json=STATUSES))
         router.post("/rest/api/2/search").mock(side_effect=search)
+
+        def update(request: httpx.Request, key: str) -> httpx.Response:
+            if not authorized(request):
+                return httpx.Response(401)
+            if key in jira.rejected_writes:
+                return httpx.Response(400, json={"errorMessages": [], "errors": {"duedate": "not on the screen"}})
+            body = json.loads(request.content)
+            jira.writes.append((key, body))
+            fields = jira.by_key()[key]["fields"]
+            for name, value in body["fields"].items():
+                if name == "timetracking":
+                    if "remainingEstimate" in value:
+                        fields["timeestimate"] = int(value["remainingEstimate"].removesuffix("h")) * 3600
+                    if "originalEstimate" in value:
+                        fields["timeoriginalestimate"] = int(value["originalEstimate"].removesuffix("h")) * 3600
+                else:
+                    fields[name] = value
+            return httpx.Response(204)
+
+        router.put(url__regex=r"/rest/api/2/issue/(?P<key>[A-Z][A-Z0-9_]+-\d+)$").mock(side_effect=update)
         yield jira
 
 

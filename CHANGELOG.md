@@ -6,6 +6,10 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Push to Jira** (`jira-gantt push`): preview of the planning of the latest `.gan` against Jira, then
+  `--apply` after confirmation: start → Target start and Start Date, end → Due date and Target end, remaining
+  estimate from the % complete; log and planning record of each push. Issues still to estimate are never pushed with
+  invented values.
 - **Suspensions as segments**: an issue that was suspended is split into "part 1", "part 2"… linked
   finish-to-start with the pause as lag, so the pause stays empty in the Gantt; the note lists the suspensions.
 - **Red flag**: open issues flagged on Jira are red, and their note shows the flag, since when and the comment
