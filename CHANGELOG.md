@@ -6,6 +6,9 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Weekly baselines and progress report**: a "Week YYYY-Www" baseline at creation and at the first pull of
+  each week; `jira-gantt status` writes a report for project managers: ready this week, slips against a baseline (by
+  default the last weekly one), blocked, suspended, at risk, ending in the next two weeks.
 - **Push to Jira** (`jira-gantt push`): preview of the planning of the latest `.gan` against Jira, then
   `--apply` after confirmation: start → Target start and Start Date, end → Due date and Target end, remaining
   estimate from the % complete; log and planning record of each push. Issues still to estimate are never pushed with

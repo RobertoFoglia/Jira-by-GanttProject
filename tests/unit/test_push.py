@@ -5,27 +5,13 @@ import pytest
 from jira_gantt.config import Settings
 from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
 from jira_gantt.jira.errors import JiraRequestError
-from jira_gantt.models.stream import Perimeter
-from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.pull import UnexportedChangesError, pull_stream
 from jira_gantt.services.push import apply_push, preview_push
 from jira_gantt.services.streams import StreamStore
-from tests.conftest import JIRA_URL, NOW, START_DATE, TARGET_END, TARGET_START, TOKEN, FakeJira
+from tests.conftest import NOW, START_DATE, TARGET_END, TARGET_START, FakeJira
 from tests.unit.test_pull import edit_by_hand
 
 LATER = datetime(2026, 10, 23, 9, 0, tzinfo=NOW.tzinfo)
-
-
-@pytest.fixture
-def client() -> JiraClient:
-    return JiraClient(JIRA_URL, TOKEN)
-
-
-@pytest.fixture
-def store(settings: Settings, stream_example: FakeJira, client: JiraClient) -> StreamStore:
-    request = CreateStreamRequest(name="Digital signature", perimeter=Perimeter(tickets=["FD-1"]))
-    create_stream(request, client=client, settings=settings, now=NOW)
-    return StreamStore(settings.streams_dir)
 
 
 def changes_of(preview_changes: list, key: str) -> dict[str, tuple[str, str]]:  # type: ignore[type-arg]

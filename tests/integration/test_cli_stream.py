@@ -190,3 +190,12 @@ def test_push_command_previews_then_applies(settings: Settings, stream_example: 
     assert stream_example.writes
     listed = runner.invoke(app, ["versions", "digital-signature"])
     assert "pushed: never" not in listed.output
+
+
+@pytest.mark.usefixtures("with_token")
+def test_status_command(settings: Settings, stream_example: FakeJira) -> None:
+    assert runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"]).exit_code == 0
+    result = runner.invoke(app, ["status", "digital-signature"])
+    assert result.exit_code == 0, result.output
+    assert 'compared with "Stream created"' in result.output  # no weekly baseline before this week yet
+    assert "status-2026-10-22.md" in result.output

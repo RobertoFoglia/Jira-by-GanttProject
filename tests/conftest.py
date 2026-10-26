@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 import keyring
@@ -27,6 +27,10 @@ from jira_gantt.jira.mapping import (
 )
 from jira_gantt.models.jira import JiraIssue
 from jira_gantt.models.workflow import Workflow
+
+if TYPE_CHECKING:
+    from jira_gantt.jira.client import JiraClient
+    from jira_gantt.services.streams import StreamStore
 
 JIRA_URL = "http://jira.test:8080"
 TOKEN = "test-secret-123"
@@ -370,3 +374,23 @@ def mapped_issues(jira: FakeJira) -> dict[str, JiraIssue]:
             issue.flag_comment = flag_comment(raw["fields"].get("comment", {}).get("comments", []), change)
         issues[issue.key] = issue
     return issues
+
+
+@pytest.fixture
+def client() -> "JiraClient":
+    """A client of the fake Jira, with the test token."""
+    from jira_gantt.jira.client import JiraClient
+
+    return JiraClient(JIRA_URL, TOKEN)
+
+
+@pytest.fixture
+def store(settings: Settings, stream_example: FakeJira, client: "JiraClient") -> "StreamStore":
+    """The streams folder with "Digital signature" (FD-1) created on 2026-10-22: version v001."""
+    from jira_gantt.models.stream import Perimeter
+    from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
+    from jira_gantt.services.streams import StreamStore
+
+    request = CreateStreamRequest(name="Digital signature", perimeter=Perimeter(tickets=["FD-1"]))
+    create_stream(request, client=client, settings=settings, now=NOW)
+    return StreamStore(settings.streams_dir)

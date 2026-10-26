@@ -2,7 +2,8 @@
 
 1. If the latest `.gan` has planning changes not written to Jira yet, the pull stops (push them first) unless a
    merge is requested: then the `.gan` keeps them.
-2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD" baseline with its dates.
+2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD" baseline with its dates;
+   the first pull of an ISO week also adds a "Week YYYY-Www" baseline with the updated dates.
 3. Tasks and issues are matched only by "Jira ID"; names, labels and informational columns follow Jira.
 4. Dates follow Jira only for the facts: issues started, ready, released or discarded. To-do issues keep the dates of
    the `.gan`, and Jira divergences go into the report.
@@ -17,7 +18,7 @@ from lxml import etree
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, columns, notes, validate
-from jira_gantt.gan.builder import DEFAULT_ROLE, GanDocument
+from jira_gantt.gan.builder import DEFAULT_ROLE, GanDocument, week_baseline
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
     FLAG_NOTE_TITLE,
@@ -67,6 +68,7 @@ class PullSummary:
     day: date
     perimeter: str
     baseline: str
+    week_baseline: str = ""
     total: int = 0
     added: list[tuple[str, str]] = field(default_factory=list)
     renamed: list[tuple[str, str, str]] = field(default_factory=list)
@@ -195,6 +197,9 @@ class _Updater:
         self._add_new(set(tasks_by_key))
         _summarize(self.gan, self.calendar)
         self._final_colors_and_notes()
+        week = week_baseline(self.today)
+        if week not in self.gan.baselines():  # the first pull of the week: the reference for the weeks after
+            self.summary.week_baseline = _add_baseline(parse_tree(self.gan.tree), week)
         _set_version_line(self.gan, version, self.today)
         self.summary.total = len(self.gan.by_key())
 

@@ -4,6 +4,9 @@ Pull from Jira into stream `{{ s.slug }}`: new version built on {{ s.previous }}
 
 - **Perimeter**: {{ s.perimeter }}
 - **Baseline with the dates before the pull**: "{{ s.baseline }}" (select it in GanttProject to see what moved)
+{% if s.week_baseline %}
+- **Weekly baseline**: "{{ s.week_baseline }}" (the reference to compare the next weeks with)
+{% endif %}
 - **Issues in the Gantt**: {{ s.total }}
 
 ## New issues ({{ s.added | length }})

@@ -22,6 +22,7 @@ from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
 from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.push import apply_push, preview_push
+from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.versions import list_versions, rollback
 
@@ -258,6 +259,26 @@ def push(
         console.print(f"  [red]{key}[/red]: {error}")
     if result.failed:
         raise typer.Exit(1)
+
+
+@app.command("status")
+def status(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    baseline: Annotated[
+        str | None, typer.Option("--baseline", help='Baseline to compare with; by default the latest "Week" one.')
+    ] = None,
+) -> None:
+    """Writes the progress report of the latest version: ready this week, slips, blocked, at risk, upcoming."""
+    settings = _settings()
+    with _errors():
+        result = status_report(slug, settings=settings, now=clock.now(), baseline=baseline)
+    s = result.summary
+    console.print(f'[bold]{s.stream_name}[/bold] {s.version}, week {s.week}, compared with "{s.baseline}"')
+    console.print(
+        f"  ready this week: {len(s.ready_this_week)}, slipped: {len(s.slipped)}, blocked or late: {len(s.blocked)}, "
+        f"suspended: {len(s.suspended)}, at risk: {len(s.at_risk)}, ending soon: {len(s.upcoming)}"
+    )
+    console.print(f"  report: {result.path}")
 
 
 @app.command("versions")

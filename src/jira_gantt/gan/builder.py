@@ -22,6 +22,15 @@ from jira_gantt.workdays import WorkCalendar
 GANTTPROJECT_VERSION = "3.4.3396"
 DEFAULT_ROLE = "Default:1"
 CREATION_BASELINE = "Stream created"
+WEEK_BASELINE = "Week {year}-W{week:02d}"
+
+
+def week_baseline(day: date) -> str:
+    """The name of the weekly baseline of a day, e.g. "Week 2026-W43" (ISO week)."""
+    year, week, _ = day.isocalendar()
+    return WEEK_BASELINE.format(year=year, week=week)
+
+
 DURATION_COLUMN = "tpd6"  # TaskDefaultColumn.DURATION
 NOTES_COLUMN = "tpd15"  # TaskDefaultColumn.NOTES
 
@@ -107,7 +116,7 @@ class _Builder:
         self._resources(project)
         self._allocations(project)
         etree.SubElement(project, "vacations")
-        self._baseline(project, CREATION_BASELINE)
+        self._baselines(project, [CREATION_BASELINE, week_baseline(created)])
         etree.SubElement(project, "roles", attrib={"roleset-name": "Default"})
         return etree.ElementTree(project)
 
@@ -159,9 +168,13 @@ class _Builder:
             )
             event.text = etree.CDATA(name)
 
-    def _baseline(self, project: etree._Element, name: str) -> None:
-        """Baseline with the current state of every task, as GanttProject saves it (HistorySaver)."""
+    def _baselines(self, project: etree._Element, names: list[str]) -> None:
+        """Baselines with the current state of every task, as GanttProject saves them (HistorySaver)."""
         previous = etree.SubElement(project, "previous")
+        for name in names:
+            self._baseline(previous, name)
+
+    def _baseline(self, previous: etree._Element, name: str) -> None:
         baseline = etree.SubElement(previous, "previous-tasks", attrib={"name": name})
         for task in self.plan.walk():
             if task.start is None:

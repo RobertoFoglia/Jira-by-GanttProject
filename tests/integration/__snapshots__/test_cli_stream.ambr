@@ -150,6 +150,14 @@
         <previous-task id="4" start="2026-10-26" duration="3" meeting="false" super="false"/>
         <previous-task id="5" start="2026-10-22" duration="1" meeting="false" super="false"/>
       </previous-tasks>
+      <previous-tasks name="Week 2026-W43">
+        <previous-task id="0" start="2026-10-15" duration="10" meeting="false" super="true"/>
+        <previous-task id="1" start="2026-10-15" duration="7" meeting="false" super="true"/>
+        <previous-task id="2" start="2026-10-15" duration="7" meeting="false" super="false"/>
+        <previous-task id="3" start="2026-10-19" duration="2" meeting="false" super="false"/>
+        <previous-task id="4" start="2026-10-26" duration="3" meeting="false" super="false"/>
+        <previous-task id="5" start="2026-10-22" duration="1" meeting="false" super="false"/>
+      </previous-tasks>
     </previous>
     <roles roleset-name="Default"/>
   </project>

@@ -53,6 +53,7 @@ dependencies, task names and manual tasks. Therefore:
 | `.gan` version | `streams/<slug>/<slug>-v<NNN>-<YYYY-MM-DD>.gan`: three-digit sequence number (certain order, even with several versions on the same day) and run date | `digital-signature-v001-2026-10-22.gan` |
 | Jira snapshot of the version | next to the `.gan`, same name: `.export.json` | `digital-signature-v001-2026-10-22.export.json` |
 | Version report | next to the `.gan`: `.diff.md` | `digital-signature-v001-2026-10-22.diff.md` |
+| Progress report | `streams/<slug>/status-YYYY-MM-DD.md`, written by `status` (a second one on the same day gets `-2`) | `status-2026-10-29.md` |
 | Version record | next to the `.gan`: `.plan.json`, the planning the application wrote (start, duration, % by Jira ID), origin (create, pull, rollback) and source version | `digital-signature-v002-2026-10-29.plan.json` |
 | Inside the `.gan` | `<project name>` = stream name; `<description>` = description and perimeter; epics are the top-level tasks | `name="Digital signature"` |
 | Baselines | `Stream created` (in `v001`); `Before pull YYYY-MM-DD` (at every pull, the dates of the previous version); `Week YYYY-Www` (weekly) | `Before pull 2026-10-29` |
@@ -77,7 +78,7 @@ dependencies, task names and manual tasks. Therefore:
 | Stream workflow | each stream maps Jira **status names to phases** in the `[workflow]` section of `stream.toml` (`models/workflow.py`): to do, in progress, in review, ready, released, suspended, discarded. The Jira category is not reliable (in the real workflow Approved and Released are both *done*, and "Working" is *done* by mistake, mapped to in progress). Defaults come from the real workflow (English and Italian names), editable by hand per stream. Statuses missing from the map fall back to their category; missing or contradicting statuses are listed in the report |
 | Dates from the Jira history | read for **every** issue (suspended statuses are in the *new* category). Start = **first transition to an in-progress or in-review status**. **End of a closed issue = first transition to a ready status (Approved)**, then released, then the resolution date: Jira rewrites the resolution date on release, which can be months later. Released is only information ("Released on" column). In-progress issues: from the start until the start date plus the remaining estimate. Dependencies do not move issues already started or closed. "Under review since" = start of the current review |
 | % complete | 100 for ready, released and discarded issues; otherwise spent / (spent + remaining) from Jira time tracking (at most 99); summaries average their children weighted by duration |
-| Baselines | always kept, including "Stream created"; a new one is created from the previous version, on request, named `Week YYYY-Www` (to be confirmed whether it becomes automatic at the first export of the week) |
+| Baselines | always kept. Created by the application: "Stream created" and "Week YYYY-Www" at creation; "Before pull YYYY-MM-DD" at every pull (dates of the previous version; a second pull on the same day gets " (2)"); "Week YYYY-Www" **automatically at the first pull of each ISO week** (the updated dates: the reference for the weeks after). GanttProject shows one baseline at a time |
 | Jira columns in the `.gan` | Jira ID (the issue key, e.g. PROJ-123), Type, Status, Assignee, Story points, Jira due date, Estimate source, Jira estimate (days), In progress since, Under review since, Released on, Segment of: `tpc0`…`tpc11`. New columns are always **appended at the end**, so existing ids never change. Visible by default, in this order: Jira ID, Name, Notes (`tpd15`), Duration (`tpd6`), Begin date, End date, Status, Assignee. Default GanttProject columns (`tpd0`…`tpd18`, `TaskDefaultColumn`) can be shown in the view without a `taskproperty` definition |
 | Bar colors | from the **issue status** (`gan/colors.py`), first matching rule: **green** `#43A047` closed (always wins) → **red** `#E53935` blocked (status "blocked/bloccato/impedito", or an in-progress issue with an open "is blocked by" in the stream; for a to-do issue that link is just the dependency) or late (last day after the Jira due date, or already past) → **blue** `#1E88E5` in progress or in review → **grey** `#9E9E9E` to do or suspended. Light grey `#CFD8DC` for groups without an issue, discarded issues and issues no longer in Jira. The phases come from the stream workflow. "Today" = date of the version. **At risk has no color**: the reasons (to estimate; Jira due date within 5 working days) go into the **task note**, which starts with "At risk (computed on YYYY-MM-DD):". Legend, red issues and at-risk issues with their reasons in the `.diff.md`. In `update` the color is recomputed only if it is still a palette color: a color chosen by hand in GanttProject wins |
 | Red flag | an open issue flagged on Jira (`Flagged`, e.g. "Impedimento") is **red** (blocked) and its note gets "Flagged (<value>) since YYYY-MM-DD: <flag comment>" in the application section; when the flag is removed the line disappears. The pull report lists flags added and removed; flags left on closed issues are ignored and listed as warnings |
@@ -95,7 +96,7 @@ dependencies, task names and manual tasks. Therefore:
 | – | Token in the Keychain | `token set / check / delete` | done |
 | – | New version of an existing stream from Jira, merged with the latest one; list of versions; rollback | `pull [--merge]`, `versions`, `rollback` | done (2026-10-26) |
 | – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
-| – | Weekly baselines, status report | | to do |
+| – | Automatic weekly baselines; progress report for PMs (ready this week, slips against a baseline, blocked, suspended, at risk, ending in two weeks) | `status [--baseline]` | done (2026-10-26) |
 
 # Technology stack
 
@@ -214,6 +215,7 @@ uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "…"   # stream
 uv run jira-gantt pull digital-signature [--merge]   # reads Jira and adds a version (stops on changes not yet pushed)
 uv run jira-gantt versions digital-signature  # versions with date, origin, tasks, baselines, pushes
 uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
+uv run jira-gantt status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
 uv run jira-gantt verify streams/digital-signature/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
 uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
 uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation

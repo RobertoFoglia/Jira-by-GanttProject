@@ -96,7 +96,7 @@ def test_holidays_are_written_in_calendar(document: etree._ElementTree) -> None:
 
 def test_creation_baseline_matches_tasks(document: etree._ElementTree) -> None:
     baselines = document.findall("previous/previous-tasks")
-    assert [b.get("name") for b in baselines] == ["Stream created"]
+    assert [b.get("name") for b in baselines] == ["Stream created", "Week 2026-W43"]
     saved = {p.get("id"): p for p in baselines[0]}
     tasks = list(document.iter("task"))
     assert set(saved) == {t.get("id") for t in tasks}  # every task, summaries included

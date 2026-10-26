@@ -8,26 +8,12 @@ from jira_gantt.config import Settings
 from jira_gantt.gan import validate
 from jira_gantt.gan.reader import GanFile, read_gan
 from jira_gantt.jira.client import JiraClient
-from jira_gantt.models.stream import Perimeter
-from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.pull import UnexportedChangesError, pull_stream
 from jira_gantt.services.streams import StreamStore
 from jira_gantt.services.versions import list_versions, rollback
-from tests.conftest import JIRA_URL, NOW, TOKEN, FakeJira, raw_issue
+from tests.conftest import NOW, FakeJira, raw_issue
 
 LATER = datetime(2026, 10, 29, 9, 0, tzinfo=NOW.tzinfo)  # a week later, Thursday
-
-
-@pytest.fixture
-def client() -> JiraClient:
-    return JiraClient(JIRA_URL, TOKEN)
-
-
-@pytest.fixture
-def store(settings: Settings, stream_example: FakeJira, client: JiraClient) -> StreamStore:
-    request = CreateStreamRequest(name="Digital signature", perimeter=Perimeter(tickets=["FD-1"]))
-    create_stream(request, client=client, settings=settings, now=NOW)
-    return StreamStore(settings.streams_dir)
 
 
 def edit_by_hand(path: Path, key: str, **attributes: str) -> None:
@@ -115,6 +101,7 @@ def test_pull_adds_a_version_and_follows_jira(
     # the dates before the pull, as a baseline
     assert "Before pull 2026-10-29" in gan.baselines()
     assert "Stream created" in gan.baselines()
+    assert result.summary.week_baseline == "Week 2026-W44"  # first pull of the week
     summary = result.summary
     assert ("FD-5", "Signature audit log") in summary.added
     assert ("FD-3", "Signed contracts archive", "Archive of signed contracts") in summary.renamed
@@ -175,7 +162,7 @@ def test_versions_and_rollback(
         ("v002", "pull", "v001"),
         ("v003", "rollback", "v001"),
     ]
-    assert infos[1].baselines == ["Stream created", "Before pull 2026-10-29"]
+    assert infos[1].baselines == ["Stream created", "Week 2026-W43", "Before pull 2026-10-29", "Week 2026-W44"]
     assert infos[0].day == date(2026, 10, 22)
 
 
@@ -254,3 +241,14 @@ def test_suspension_becomes_segments_with_stable_ids(
     pull_stream("digital-signature", client=client, settings=settings, now=LATER)
     again = read_gan(store.latest("digital-signature").gan).by_key()["FD-3"]
     assert [p.id for p in again.children] == ids  # the parts keep their ids across pulls
+
+
+def test_weekly_baseline_only_at_the_first_pull_of_the_week(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    first = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    second = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    assert (first.summary.week_baseline, second.summary.week_baseline) == ("Week 2026-W44", "")
+    names = read_gan(store.latest("digital-signature").gan).baselines()
+    assert names.count("Week 2026-W44") == 1
+    assert "Before pull 2026-10-29 (2)" in names

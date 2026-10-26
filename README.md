@@ -40,6 +40,7 @@ The result is in `streams/<slug>/`:
 uv run jira-gantt pull digital-signature          # new version with the Jira updates ("Before pull" baseline)
 uv run jira-gantt push digital-signature          # preview of the planning to write to Jira
 uv run jira-gantt push digital-signature --apply  # write it, after confirmation
+uv run jira-gantt status digital-signature        # progress report for project managers
 uv run jira-gantt versions digital-signature      # versions, baselines, pushes
 uv run jira-gantt rollback digital-signature v003 # a new version identical to v003
 uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signature"   # change the perimeter

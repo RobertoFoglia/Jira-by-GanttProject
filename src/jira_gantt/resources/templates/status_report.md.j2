@@ -1,0 +1,63 @@
+# {{ s.stream_name }} — status of {{ s.day.isoformat() }} (week {{ s.week }})
+
+From {{ s.version }} of stream `{{ s.slug }}`, compared with the baseline "{{ s.baseline }}".
+
+| Issues | Ready | In progress | To do |
+|---|---|---|---|
+| {{ s.total }} | {{ s.ready }} | {{ s.in_progress }} | {{ s.to_do }} |
+
+## Ready this week ({{ s.ready_this_week | length }})
+
+{% for key, name, day in s.ready_this_week %}
+- {{ key }} — {{ name }} (ready on {{ day }})
+{% else %}
+None.
+{% endfor %}
+
+## Slipped since "{{ s.baseline }}" ({{ s.slipped | length }})
+
+{% for key, name, before, now, days in s.slipped %}
+- {{ key }} — {{ name }}: end {{ before }} → {{ now }} (+{{ days }} working days)
+{% else %}
+None.
+{% endfor %}
+{% if s.pulled_in %}
+
+## Ahead of "{{ s.baseline }}" ({{ s.pulled_in | length }})
+
+{% for key, name, before, now, days in s.pulled_in %}
+- {{ key }} — {{ name }}: end {{ before }} → {{ now }} (−{{ days }} working days)
+{% endfor %}
+{% endif %}
+
+## Blocked or late ({{ s.blocked | length }})
+
+{% for status, key, name in s.blocked %}
+- **{{ status }}** — {{ key }} — {{ name }}
+{% else %}
+None.
+{% endfor %}
+
+## Suspended ({{ s.suspended | length }})
+
+{% for key, name in s.suspended %}
+- {{ key }} — {{ name }}
+{% else %}
+None.
+{% endfor %}
+
+## At risk ({{ s.at_risk | length }})
+
+{% for key, name, reasons in s.at_risk %}
+- {{ key }} — {{ name }}: {{ reasons | join("; ") }}
+{% else %}
+None.
+{% endfor %}
+
+## Ending in the next two weeks ({{ s.upcoming | length }})
+
+{% for key, name, day in s.upcoming %}
+- {{ day }} — {{ key }} — {{ name }}
+{% else %}
+None.
+{% endfor %}
