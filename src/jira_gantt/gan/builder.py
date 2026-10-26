@@ -64,13 +64,17 @@ def build_gan(
     created: date,
     jira_url: str,
     calendar: WorkCalendar,
+    people: list[str] | None = None,
 ) -> GanDocument:
-    builder = _Builder(plan, stream, jira_url, calendar)
+    """`people`: display names of everyone assignable in the projects, written as resources even if not allocated."""
+    builder = _Builder(plan, stream, jira_url, calendar, people or [])
     return GanDocument(builder.build(version, created))
 
 
 class _Builder:
-    def __init__(self, plan: Plan, stream: StreamDefinition, jira_url: str, calendar: WorkCalendar) -> None:
+    def __init__(
+        self, plan: Plan, stream: StreamDefinition, jira_url: str, calendar: WorkCalendar, people: list[str]
+    ) -> None:
         self.plan = plan
         self.stream = stream
         self.calendar = calendar
@@ -82,8 +86,8 @@ class _Builder:
         self.by_key = plan.by_key()
         self.issues = {t.issue.key: t.issue for t in plan.walk() if t.issue}
         self.jira_url = jira_url
-        assignees = sorted({t.issue.assignee for t in plan.walk() if t.issue and t.issue.assignee})
-        self.resources = {name: n for n, name in enumerate(assignees)}
+        names = {t.issue.assignee for t in plan.walk() if t.issue and t.issue.assignee} | set(people)
+        self.resources = {name: n for n, name in enumerate(sorted(names, key=str.casefold))}
 
     def build(self, version: int, created: date) -> etree._ElementTree:
         self.renderer = TaskRenderer(

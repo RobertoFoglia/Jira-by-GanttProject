@@ -89,7 +89,7 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings) -> PushPr
     snapshot = _snapshot(version)
     base = planning_base(store, slug, version, gan)
     current = _current(client, list(gan.by_key()), ids)
-    users = _UserResolver(client, current)
+    users = _UserResolver(client, current, _snapshot_users(version))
     calendar = WorkCalendar()
     for key, task in gan.by_key().items():
         raw = current.get(key)
@@ -150,6 +150,14 @@ def _current(client: JiraClient, keys: list[str], ids: FieldIds) -> dict[str, di
         for raw in client.search(JQL_BY_KEY.format(keys=", ".join(batch)), wanted, lenient=True):
             found[str(raw["key"])] = raw.get("fields") or {}
     return found
+
+
+def _snapshot_users(version: VersionFiles) -> dict[str, str]:
+    """Display name (case-folded) → username of the people read with the version."""
+    if not version.snapshot.exists():
+        return {}
+    snapshot = JiraSnapshot.model_validate_json(version.snapshot.read_bytes())
+    return {user.display_name.casefold(): user.name for user in snapshot.users}
 
 
 def _snapshot(version: VersionFiles) -> dict[str, JiraIssue]:
@@ -245,9 +253,9 @@ def _record(preview: PushPreview, key: str, changes: list[PushChange], values: d
 class _UserResolver:
     """Gantt resource name (Jira display name) → Jira username: from the issues read, else a search on Jira."""
 
-    def __init__(self, client: JiraClient, current: dict[str, dict[str, Any]]) -> None:
+    def __init__(self, client: JiraClient, current: dict[str, dict[str, Any]], people: dict[str, str]) -> None:
         self.client = client
-        self.known: dict[str, str] = {}
+        self.known: dict[str, str] = dict(people)
         for fields in current.values():
             assignee = fields.get("assignee") or {}
             if assignee.get("displayName") and assignee.get("name"):

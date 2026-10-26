@@ -252,3 +252,24 @@ def test_weekly_baseline_only_at_the_first_pull_of_the_week(
     names = read_gan(store.latest("digital-signature").gan).baselines()
     assert names.count("Week 2026-W44") == 1
     assert "Before pull 2026-10-29 (2)" in names
+
+
+def test_people_of_the_projects_become_resources(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    import json
+
+    v001 = store.latest("digital-signature")
+    names = [r.get("name") for r in read_gan(v001.gan).project.iter("resource")]
+    assert names == ["Anna Verdi", "Laura Bianchi", "Mario Rossi", "Mario Rossini"]
+    snapshot = json.loads(v001.snapshot.read_text())
+    assert {"name": "averdi", "display_name": "Anna Verdi"} in snapshot["users"]
+    assert "emailAddress" not in v001.snapshot.read_text()
+
+    text = v001.gan.read_text(encoding="utf-8")  # a resource deleted by hand in GanttProject comes back
+    v001.gan.write_text(
+        text.replace('<resource id="3" name="Mario Rossini" function="Default:1" contacts="" phone=""/>', "")
+    )
+    result = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    assert result.summary.resources_added == ["Mario Rossini"]
+    assert "## New resources (1)" in store.latest("digital-signature").report.read_text(encoding="utf-8")

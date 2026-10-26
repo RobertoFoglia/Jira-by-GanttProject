@@ -107,6 +107,20 @@ class JiraClient:
         result: list[dict[str, Any]] = self._request("GET", f"{API}/status")
         return result
 
+    def project_users(self, project: str) -> list[dict[str, Any]]:
+        """All the users assignable to the issues of a project, page after page."""
+        users: list[dict[str, Any]] = []
+        page = 1000
+        while True:
+            batch: list[dict[str, Any]] = self._request(
+                "GET",
+                f"{API}/user/assignable/search",
+                params={"project": project, "username": "", "startAt": len(users), "maxResults": page},
+            )
+            users.extend(batch)
+            if len(batch) < page:
+                return users
+
     def assignable_users(self, key: str, query: str) -> list[dict[str, Any]]:
         """Users that can be assigned to an issue, matching a name (username, display name or e-mail)."""
         result: list[dict[str, Any]] = self._request(

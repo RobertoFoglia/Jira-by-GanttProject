@@ -6,6 +6,8 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **People as resources**: creation and pull add as GanttProject resources everyone assignable in the Jira
+  projects of the stream (active users, display name and username only); resources are never removed.
 - **Assignee**: the resource allocated in GanttProject is pushed as the Jira assignee (resolved among the users
   assignable to the issue; unknown names skipped, never unassigns), and a pull moves the allocation to the Jira
   assignee unless it was changed in the Gantt and not pushed yet.

@@ -18,7 +18,7 @@ from lxml import etree
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, columns, notes, validate
-from jira_gantt.gan.assignment import assignee_of, set_assignee
+from jira_gantt.gan.assignment import assignee_of, ensure_resource, set_assignee
 from jira_gantt.gan.builder import GanDocument, week_baseline
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
@@ -76,6 +76,7 @@ class PullSummary:
     moved: list[tuple[str, str, str]] = field(default_factory=list)  # key, before, after
     status_changes: list[tuple[str, str, str]] = field(default_factory=list)
     assignee_changes: list[tuple[str, str, str]] = field(default_factory=list)
+    resources_added: list[str] = field(default_factory=list)
     gone: list[tuple[str, str]] = field(default_factory=list)
     rekeyed: list[tuple[str, str]] = field(default_factory=list)
     divergences: list[tuple[str, str]] = field(default_factory=list)
@@ -138,6 +139,7 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
         epic_link_field=fetched.field_ids.epic_link,
         seed_keys=fetched.seed_keys,
         issues=list(fetched.issues.values()),
+        users=fetched.users,
     )
     write_new(version.gan, document.to_bytes())
     write_new(version.snapshot, snapshot.model_dump_json(indent=2).encode("utf-8"))
@@ -171,6 +173,7 @@ class _Updater:
         self.gan = gan
         self.definition = definition
         self.issues = fetched.issues
+        self.users = fetched.users
         self.plan = plan
         self.planned = plan.by_key()
         self.calendar = calendar
@@ -197,6 +200,7 @@ class _Updater:
             else:
                 self._mark_gone(client, task, key)
         self._add_new(set(tasks_by_key))
+        self._resources()
         self._assignees(kept, set(tasks_by_key))
         _drop_dangling_allocations(self.gan)
         _summarize(self.gan, self.calendar)
@@ -350,6 +354,14 @@ class _Updater:
         for link in self.plan.report.links:
             if (link.before in added or link.after in added) and link.before in elements and link.after in elements:
                 add_dependency(elements[link.before], int(elements[link.after].get("id", "0")))
+
+    def _resources(self) -> None:
+        """Everyone assignable in the projects becomes a resource; existing resources are never removed."""
+        known = {r.get("name") for r in self.gan.project.iter("resource")}
+        for user in self.users:
+            if user.display_name not in known:
+                ensure_resource(self.gan, user.display_name)
+                self.summary.resources_added.append(user.display_name)
 
     def _assignees(self, kept: set[tuple[str, str]], existing: set[str]) -> None:
         """The resource allocated to an issue follows the Jira assignee, unless changed in the Gantt and not pushed."""

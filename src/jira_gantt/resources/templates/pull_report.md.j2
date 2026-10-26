@@ -37,6 +37,12 @@ None.
 None.
 {% endfor %}
 
+{% if s.resources_added %}
+## New resources ({{ s.resources_added | length }})
+
+People now assignable in the projects of the stream: {{ s.resources_added | join(", ") }}.
+
+{% endif %}
 ## Assignee changed on Jira ({{ s.assignee_changes | length }})
 
 {% for key, before, after in s.assignee_changes %}

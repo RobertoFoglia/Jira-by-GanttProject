@@ -45,7 +45,7 @@ def set_assignee(gan: GanFile, task: GanTask, name: str | None) -> None:
             allocations.remove(allocation)
     if name is None:
         return
-    resource_id = _ensure_resource(gan, name)
+    resource_id = ensure_resource(gan, name)
     for task_id in ids:
         etree.SubElement(
             allocations,
@@ -64,7 +64,8 @@ def _resources(gan: GanFile) -> dict[str, str]:
     return {r.get("id", ""): r.get("name", "") for r in gan.project.iter("resource")}
 
 
-def _ensure_resource(gan: GanFile, name: str) -> str:
+def ensure_resource(gan: GanFile, name: str) -> str:
+    """The id of the resource with this name, added if missing."""
     for resource_id, resource_name in _resources(gan).items():
         if resource_name == name:
             return resource_id

@@ -135,10 +135,13 @@
       </task>
     </tasks>
     <resources>
-      <resource id="0" name="Laura Bianchi" function="Default:1" contacts="" phone=""/>
+      <resource id="0" name="Anna Verdi" function="Default:1" contacts="" phone=""/>
+      <resource id="1" name="Laura Bianchi" function="Default:1" contacts="" phone=""/>
+      <resource id="2" name="Mario Rossi" function="Default:1" contacts="" phone=""/>
+      <resource id="3" name="Mario Rossini" function="Default:1" contacts="" phone=""/>
     </resources>
     <allocations>
-      <allocation task-id="2" resource-id="0" function="Default:1" responsible="true" load="100.0"/>
+      <allocation task-id="2" resource-id="1" function="Default:1" responsible="true" load="100.0"/>
     </allocations>
     <vacations/>
     <previous>

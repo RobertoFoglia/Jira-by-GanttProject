@@ -5,9 +5,9 @@ It never contains the token. The import uses it to find out what changed in the 
 
 from datetime import datetime
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from jira_gantt.models.jira import JiraIssue
+from jira_gantt.models.jira import JiraIssue, JiraUser
 from jira_gantt.models.stream import Perimeter
 
 
@@ -21,3 +21,4 @@ class JiraSnapshot(BaseModel):
     epic_link_field: str | None
     seed_keys: list[str]
     issues: list[JiraIssue]
+    users: list[JiraUser] = Field(default_factory=list, description="People assignable in the projects of the stream.")

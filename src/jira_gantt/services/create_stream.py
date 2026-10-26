@@ -71,6 +71,7 @@ def create_stream(
         created=now.date(),
         jira_url=settings.jira_base_url,
         calendar=calendar,
+        people=[user.display_name for user in fetched.users],
     )
     errors = validate(document.tree)
     if errors:
@@ -86,6 +87,7 @@ def create_stream(
         epic_link_field=fetched.field_ids.epic_link,
         seed_keys=fetched.seed_keys,
         issues=list(fetched.issues.values()),
+        users=fetched.users,
     )
     summary = CreationSummary.of(definition, version, plan, fetched.warnings, start, calendar)
     report = render_creation_report(summary)

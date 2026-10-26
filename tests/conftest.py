@@ -198,6 +198,7 @@ class FakeJira:
     changelog_searches: list[str] = field(default_factory=list)
     comment_searches: list[str] = field(default_factory=list)
     writes: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    project_user_searches: list[str] = field(default_factory=list)
     rejected_writes: set[str] = field(default_factory=set)
     user: str = "Mario Rossi"
 
@@ -314,6 +315,12 @@ def fake_jira() -> Iterator[FakeJira]:
             return httpx.Response(204)
 
         def assignable(request: httpx.Request) -> httpx.Response:
+            if "project" in request.url.params:  # everyone assignable in the project, an inactive user too
+                start = int(request.url.params.get("startAt", "0"))
+                people = [{"name": u, "displayName": d, "active": True} for d, u in USERS.items()]
+                people.append({"name": "former", "displayName": "Former Colleague", "active": False})
+                jira.project_user_searches.append(request.url.params["project"])
+                return httpx.Response(200, json=people[start:])
             query = request.url.params["username"].casefold()
             found = [{"name": u, "displayName": d} for d, u in USERS.items() if query in d.casefold() or query in u]
             return httpx.Response(200, json=found)

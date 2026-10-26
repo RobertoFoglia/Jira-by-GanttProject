@@ -86,6 +86,7 @@ dependencies, task names and manual tasks. Therefore:
 | Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
 | Push (`.gan` → Jira) | for tasks with a "Jira ID" whose issue is not ready, released or discarded: start → **Target start** and **Start Date**; end (last working day) → **Due date** and **Target end**; for issues without child issues, **remaining estimate = working days (sum of the segments) × (100 − % complete) / 100 × 8h**, original estimate = working days × 8h only if empty on Jira. Stories with sub-tasks get dates only (Jira sums the sub-task estimates). Only values different from the current ones on Jira are written. Issues still "to estimate" with the provisional duration are skipped (estimates are never invented) |
 | Assignee | in the Gantt the assignee of an issue is the **resource allocated** to its work (the task, or its segments; the responsible one first), named with the Jira display name; the "Assignee" column is information only. **Pull**: the allocation follows the Jira assignee, unless changed in the Gantt and not pushed (then the pull stops, or keeps it with `--merge`). **Push**: a different resource becomes the Jira assignee, resolved among the users assignable to the issue (`GET /user/assignable/search`); an unknown or ambiguous name is skipped; a task without resources never unassigns; stories with sub-tasks have no assignee of their own |
+| Resources | at creation and at every pull, **everyone assignable in the Jira projects of the stream** (projects from the issue keys; `GET /user/assignable/search?project=…`, active users only) becomes a GanttProject resource, named with the Jira display name, even if not allocated yet. Resources are never removed; the pull report lists the new ones. Only display name and username are kept (`export.json` `users`), never e-mail or other personal data |
 | Manual tasks (no key) | they stay only in the Gantt; the push does not create issues |
 | Conflicts on push | **the `.gan` wins**, even if the issue changed on Jira after the last pull; preview and log mark the overwritten values |
 
@@ -288,8 +289,8 @@ The project calls Jira **itself**, with its own REST client.
     - `GET /rest/api/2/field`: ids of the instance's "Story Points", "Epic Link", "Flagged", "Target start",
       "Target end" (by schema, Advanced Roadmaps) and "Start Date" fields;
     - `GET /rest/api/2/status`: statuses with their category, to recognise "In Progress";
-    - `GET /rest/api/2/user/assignable/search`: users assignable to an issue, to resolve a resource name of the Gantt
-      on push;
+    - `GET /rest/api/2/user/assignable/search`: users assignable in a project (the resources of the Gantt, at creation
+      and pull) or to an issue (to resolve a resource name on push); only display name and username are kept;
     - `GET /rest/api/2/project/{key}`: issue types.
   - **Only write**: `PUT /rest/api/2/issue/{key}` (`JiraClient.update_planning`), with the body limited to `duedate`,
     the Target start, Target end and Start Date custom fields, `timetracking` (`remainingEstimate`, plus

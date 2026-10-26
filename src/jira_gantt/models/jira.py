@@ -44,6 +44,13 @@ FALLBACK_PHASE = {
 }
 
 
+class JiraUser(BaseModel):
+    """A person who can be assigned to the issues of a project: only the names, never e-mail or other data."""
+
+    name: str = Field(description="Jira username.")
+    display_name: str
+
+
 class Suspension(BaseModel):
     """A period in a suspended status; `end` is None while the issue is still suspended."""
 

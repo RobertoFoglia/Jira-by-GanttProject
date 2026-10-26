@@ -47,7 +47,7 @@ language where a name is unavoidable.
 | `GET/POST /rest/api/2/search` | JQL: epics, stories and tasks, sub-tasks; `maxResults` 50 with `startAt`. In the POST body Data Center accepts `validateQuery` only as a boolean: `false` for lenient searches by key |
 | `GET /rest/api/2/field` | ids of "Story Points", "Epic Link", "Flagged", "Target start", "Target end", "Start Date" in this instance |
 | `GET /rest/api/2/status` | statuses with their category: which ones are "In Progress" |
-| `GET /rest/api/2/user/assignable/search` | users assignable to an issue: the Jira username of a resource of the Gantt, on push |
+| `GET /rest/api/2/user/assignable/search` | users assignable in each project of the stream (`project=…`, paged with `startAt`): the resources of the Gantt; or to one issue (`issueKey=…`): the username of a resource, on push. Only display name and username are kept |
 | `GET /rest/api/2/project/{key}` | issue types of the project (Epic, Story, Task, Sub-task) |
 
 - **Requested fields, only these**: `summary, status, issuetype, priority, parent, subtasks, issuelinks, assignee,

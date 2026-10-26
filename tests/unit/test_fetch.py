@@ -99,3 +99,10 @@ def test_flag_comment_only_for_open_flagged_issues(fake_jira: FakeJira, client: 
     assert (flagged.flag, flagged.flagged_at, flagged.flag_comment) == ("Impedimento", date(2026, 8, 3), "No VPN")
     assert fake_jira.comment_searches == ["key in (FL-1)"]  # never the comments of other issues
     assert any("flag still set on closed issues (ignored): FL-2" in w for w in result.warnings)
+
+
+def test_people_assignable_in_the_projects_of_the_stream(stream_example: FakeJira, client: JiraClient) -> None:
+    result = fetch_stream_issues(client, Perimeter(tickets=["FD-1"]))
+    assert [u.display_name for u in result.users] == ["Anna Verdi", "Laura Bianchi", "Mario Rossi", "Mario Rossini"]
+    assert stream_example.project_user_searches == ["FD"]  # one search per project of the issues
+    assert all(u.name != "former" for u in result.users)  # inactive users are left out

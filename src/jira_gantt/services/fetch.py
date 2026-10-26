@@ -5,6 +5,7 @@ The perimeter is the union of:
 - JQL queries: the results and their sub-tasks.
 Then the missing ancestors are added (story of a sub-task, epic of a story), so the hierarchy in the Gantt is complete.
 Excluded issues are left out with their sub-tasks; the stories of an excluded epic stay, without the epic.
+Finally the people assignable in the projects of the issues are read, to become the resources of the Gantt.
 """
 
 from collections.abc import Iterable, Iterator
@@ -23,7 +24,7 @@ from jira_gantt.jira.mapping import (
     status_transitions,
     to_issue,
 )
-from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
+from jira_gantt.models.jira import IssueKind, JiraIssue, JiraUser, StatusCategory
 from jira_gantt.models.stream import Perimeter
 from jira_gantt.models.workflow import Workflow
 
@@ -40,6 +41,7 @@ class FetchResult:
     seed_keys: list[str]
     field_ids: FieldIds
     warnings: list[str] = field(default_factory=list)
+    users: list[JiraUser] = field(default_factory=list)
 
 
 def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Workflow | None = None) -> FetchResult:
@@ -70,7 +72,22 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Work
     collector.check_workflow()
     if ids.epic_link is None:
         collector.warnings.append('"Epic Link" field not found: the epic → story hierarchy uses the parent field')
-    return FetchResult(collector.issues, seeds, ids, collector.warnings)
+    users = _project_users(client, collector.issues, collector.warnings)
+    return FetchResult(collector.issues, seeds, ids, collector.warnings, users)
+
+
+def _project_users(client: JiraClient, issues: dict[str, JiraIssue], warnings: list[str]) -> list[JiraUser]:
+    """Active people assignable in the projects of the issues, one per display name (the name of a resource)."""
+    by_display: dict[str, JiraUser] = {}
+    for project in sorted({key.rsplit("-", 1)[0] for key in issues}):
+        for user in client.project_users(project):
+            if not user.get("active", True) or user.get("deleted") or not user.get("displayName"):
+                continue
+            person = JiraUser(name=str(user["name"]), display_name=str(user["displayName"]))
+            known = by_display.setdefault(person.display_name, person)
+            if known.name != person.name:
+                warnings.append(f"two Jira users named '{person.display_name}': the Gantt resource is {known.name}")
+    return sorted(by_display.values(), key=lambda user: user.display_name.casefold())
 
 
 class _Collector:
