@@ -249,7 +249,9 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
   or Rubber.
 - `priority`: 3 lowest, 0 low, 1 normal, 2 high, 4 highest. `webLink` must be URL-encoded.
 - Custom columns: `<taskproperty id="tpcN" type="custom" valuetype=…>`, with the values in `<customproperty>`.
-- Notes: `<notes><![CDATA[…]]></notes>`, first child of the task.
+- Notes: `<notes><![CDATA[…]]></notes>`, first child of the task. The application writes only its own section,
+  between `[jira-gantt]` and `[/jira-gantt]`, and rewrites it at every run; the user's text outside it is never touched
+  (`gan/notes.py`).
 - Baselines: `<previous><previous-tasks name><previous-task id start duration meeting super/>`. GanttProject shows
   **one at a time**, and compares only the **end date** (if it is the same, no bar is drawn).
 - In `<view>` GanttProject reads only the **last consecutive run** of `<option>`: they must all be written together.

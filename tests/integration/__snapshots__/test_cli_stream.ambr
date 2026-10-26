@@ -122,8 +122,10 @@
           <customproperty taskproperty-id="tpc7" value="3"/>
         </task>
         <task id="5" uid="efd2d7e67c8c57c792722a4c809722a8" name="Notifications &amp; alerts &lt;email&gt;" color="#9E9E9E" meeting="false" start="2026-10-22" duration="1" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-4" expand="true">
-          <notes><![CDATA[At risk (computed on 2026-10-22):
-  - to estimate: there is no estimate on Jira, the 1-day duration is provisional]]></notes>
+          <notes><![CDATA[[jira-gantt]
+  At risk (computed on 2026-10-22):
+  - to estimate: there is no estimate on Jira, the 1-day duration is provisional
+  [/jira-gantt]]]></notes>
           <customproperty taskproperty-id="tpc0" value="FD-4"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
           <customproperty taskproperty-id="tpc2" value="To Do"/>

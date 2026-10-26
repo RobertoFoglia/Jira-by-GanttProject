@@ -132,5 +132,7 @@ def test_bar_color_follows_issue_status(document: etree._ElementTree, key: str, 
 def test_at_risk_task_has_a_note_with_the_reason(document: etree._ElementTree) -> None:
     at_risk = task(document, "FD-4")
     assert at_risk[0].tag == "notes"  # first child, as GanttProject writes it
-    assert (at_risk.findtext("notes") or "").startswith("At risk (computed on 2026-10-22):\n- to estimate")
+    assert (at_risk.findtext("notes") or "").startswith(
+        "[jira-gantt]\nAt risk (computed on 2026-10-22):\n- to estimate"
+    )
     assert task(document, "FD-3").find("notes") is None

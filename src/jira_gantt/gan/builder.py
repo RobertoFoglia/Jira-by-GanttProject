@@ -8,34 +8,22 @@ Element order and formats as GanttProject 3.4 writes them (see `ganttproject-3.4
 - a "Stream created" baseline with the starting dates, to compare later versions against.
 """
 
-import uuid
 from dataclasses import dataclass
 from datetime import date
-from urllib.parse import quote_plus
 
 from lxml import etree
 
 from jira_gantt.gan import columns
-from jira_gantt.gan.colors import PALETTE, bar_status, risk_note, risk_reasons
-from jira_gantt.models.jira import JiraIssue
+from jira_gantt.gan.render import TaskRenderer
 from jira_gantt.models.stream import StreamDefinition
 from jira_gantt.services.plan import Plan, PlanTask
 from jira_gantt.workdays import WorkCalendar
 
 GANTTPROJECT_VERSION = "3.4.3396"
-FS_DEPENDENCY = "2"
 DEFAULT_ROLE = "Default:1"
 CREATION_BASELINE = "Stream created"
 DURATION_COLUMN = "tpd6"  # TaskDefaultColumn.DURATION
 NOTES_COLUMN = "tpd15"  # TaskDefaultColumn.NOTES
-
-# Jira priority → GanttProject persistent value (3 lowest, 0 low, 1 normal, 2 high, 4 highest)
-PRIORITIES = {
-    "highest": "4", "massima": "4", "blocker": "4",  # Italian names too, for Jira instances in Italian
-    "high": "2", "alta": "2", "critical": "2", "major": "2",
-    "low": "0", "bassa": "0", "minor": "0",
-    "lowest": "3", "minima": "3", "trivial": "3",
-}  # fmt: skip
 
 DEFAULT_TASK_PROPERTIES = (
     ("tpd0", "type", "icon"),
@@ -76,7 +64,6 @@ class _Builder:
     def __init__(self, plan: Plan, stream: StreamDefinition, jira_url: str, calendar: WorkCalendar) -> None:
         self.plan = plan
         self.stream = stream
-        self.jira_url = jira_url.rstrip("/")
         self.calendar = calendar
         self.columns = {name: f"tpc{i}" for i, (name, _) in enumerate(columns.JIRA_COLUMNS)}
         self.ids: dict[int, int] = {id(task): n for n, task in enumerate(plan.walk())}
@@ -85,12 +72,19 @@ class _Builder:
             self.successors.setdefault(link.before, []).append(link.after)
         self.by_key = plan.by_key()
         self.issues = {t.issue.key: t.issue for t in plan.walk() if t.issue}
-        self.created = date.min  # set by build(): it is the "today" of the colors
+        self.jira_url = jira_url
         assignees = sorted({t.issue.assignee for t in plan.walk() if t.issue and t.issue.assignee})
         self.resources = {name: n for n, name in enumerate(assignees)}
 
     def build(self, version: int, created: date) -> etree._ElementTree:
-        self.created = created
+        self.renderer = TaskRenderer(
+            column_ids=self.columns,
+            issues=self.issues,
+            today=created,  # the "today" of colors and risks
+            calendar=self.calendar,
+            jira_url=self.jira_url,
+            slug=self.stream.slug,
+        )
         starts = [t.start for t in self.plan.walk() if t.start]
         first_day = min(starts, default=created)
         project = etree.Element(
@@ -202,60 +196,12 @@ class _Builder:
             self._task(tasks, root)
 
     def _task(self, parent: etree._Element, task: PlanTask) -> None:
-        if task.start is None:
-            raise ValueError(f"task without a start date: {task.name}")
-        issue = task.issue
-        attrs = {
-            "id": str(self.ids[id(task)]),
-            "uid": self._uid(task),
-            "name": task.name,
-            "color": PALETTE[bar_status(task, self.issues, self.created, self.calendar)],
-            "meeting": "false",
-            "start": task.start.isoformat(),
-            "duration": str(task.duration),
-            "complete": str(task.complete),
-        }
-        if issue and (priority := PRIORITIES.get((issue.priority or "").lower())):
-            attrs["priority"] = priority
-        if issue:
-            attrs["webLink"] = quote_plus(f"{self.jira_url}/browse/{issue.key}")
-        attrs["expand"] = "true"
-        element = etree.SubElement(parent, "task", attrib=attrs)
-        if reasons := risk_reasons(task, self.created, self.calendar):
-            notes = etree.SubElement(element, "notes")  # first child of the task, as in TaskSaver
-            notes.text = etree.CDATA(risk_note(reasons, self.created))
-        if issue:
-            for successor in self.successors.get(issue.key, []):
-                etree.SubElement(
-                    element,
-                    "depend",
-                    id=str(self.ids[id(self.by_key[successor])]),
-                    type=FS_DEPENDENCY,
-                    difference="0",
-                    hardness="Strong",
-                )
-            for name, value in self._custom_values(task, issue):
-                etree.SubElement(
-                    element, "customproperty", attrib={"taskproperty-id": self.columns[name], "value": value}
-                )
+        successors = self.successors.get(task.key, []) if task.key else []
+        element = self.renderer.write(
+            parent, task, self.ids[id(task)], [self.ids[id(self.by_key[key])] for key in successors]
+        )
         for child in task.children:
             self._task(element, child)
-
-    def _custom_values(self, task: PlanTask, issue: JiraIssue) -> list[tuple[str, str]]:
-        values = [
-            (columns.KEY, issue.key),
-            (columns.TYPE, issue.type_name),
-            (columns.STATUS, issue.status),
-            (columns.ASSIGNEE, issue.assignee or ""),
-            (columns.STORY_POINTS, f"{issue.story_points}" if issue.story_points is not None else ""),
-            (columns.JIRA_DUE_DATE, issue.due_date.isoformat() if issue.due_date else ""),
-            (columns.ESTIMATE_SOURCE, task.estimate_source),
-            (columns.JIRA_ESTIMATE_DAYS, str(task.jira_estimate_days) if task.jira_estimate_days else ""),
-            (columns.STARTED_AT, issue.started_at.isoformat() if issue.started_at else ""),
-            (columns.UNDER_REVIEW_SINCE, issue.review_since.isoformat() if issue.review_since else ""),
-            (columns.RELEASED_ON, issue.released_at.isoformat() if issue.released_at else ""),
-        ]
-        return [(name, value) for name, value in values if value]
 
     def _resources(self, project: etree._Element) -> None:
         resources = etree.SubElement(project, "resources")
@@ -286,8 +232,3 @@ class _Builder:
                     "load": "100.0",
                 },
             )
-
-    def _uid(self, task: PlanTask) -> str:
-        """Stable uid: from the issue URL, or from the stream and the name for groups."""
-        seed = f"{self.jira_url}/browse/{task.key}" if task.key else f"stream:{self.stream.slug}/{task.name}"
-        return uuid.uuid5(uuid.NAMESPACE_URL, seed).hex
