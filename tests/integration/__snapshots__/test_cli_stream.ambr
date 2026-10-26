@@ -10,10 +10,12 @@
     <view id="gantt-chart">
       <field id="tpc0" name="Jira ID" width="100" order="0"/>
       <field id="tpd3" name="Name" width="320" order="1"/>
-      <field id="tpd4" name="Begin date" width="100" order="2"/>
-      <field id="tpd5" name="End date" width="100" order="3"/>
-      <field id="tpc2" name="Status" width="110" order="4"/>
-      <field id="tpc3" name="Assignee" width="140" order="5"/>
+      <field id="tpd15" name="Notes" width="200" order="2"/>
+      <field id="tpd6" name="Duration" width="70" order="3"/>
+      <field id="tpd4" name="Begin date" width="100" order="4"/>
+      <field id="tpd5" name="End date" width="100" order="5"/>
+      <field id="tpc2" name="Status" width="110" order="6"/>
+      <field id="tpc3" name="Assignee" width="140" order="7"/>
     </view>
     <view id="resource-table">
       <field id="0" name="Name" width="200" order="0"/>

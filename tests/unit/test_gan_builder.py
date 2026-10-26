@@ -64,10 +64,15 @@ def test_done_issue_is_complete_and_weblink_encoded(document: etree._ElementTree
     assert done.get("webLink") == "http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-22"
 
 
-def test_jira_id_is_the_first_visible_column(document: etree._ElementTree) -> None:
+def test_visible_columns_order(document: etree._ElementTree) -> None:
     gantt = document.find("view[@id='gantt-chart']")
     assert gantt is not None
-    assert [f.get("name") for f in gantt.findall("field")][:2] == ["Jira ID", "Name"]
+    assert [(f.get("id"), f.get("name")) for f in gantt.findall("field")][:4] == [
+        ("tpc0", "Jira ID"),
+        ("tpd3", "Name"),
+        ("tpd15", "Notes"),
+        ("tpd6", "Duration"),
+    ]
 
 
 def test_custom_columns_and_estimate_source(document: etree._ElementTree) -> None:

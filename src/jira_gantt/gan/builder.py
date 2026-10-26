@@ -26,6 +26,8 @@ GANTTPROJECT_VERSION = "3.4.3396"
 FS_DEPENDENCY = "2"
 DEFAULT_ROLE = "Default:1"
 CREATION_BASELINE = "Stream created"
+DURATION_COLUMN = "tpd6"  # TaskDefaultColumn.DURATION
+NOTES_COLUMN = "tpd15"  # TaskDefaultColumn.NOTES
 
 # Jira priority → GanttProject persistent value (3 lowest, 0 low, 1 normal, 2 high, 4 highest)
 PRIORITIES = {
@@ -132,6 +134,8 @@ class _Builder:
         visible = [
             (self.columns[columns.KEY], columns.KEY, 100),
             ("tpd3", "Name", 320),
+            (NOTES_COLUMN, "Notes", 200),  # default columns need no taskproperty: GanttProject knows them (tpd0..tpd18)
+            (DURATION_COLUMN, "Duration", 70),
             ("tpd4", "Begin date", 100),
             ("tpd5", "End date", 100),
             (self.columns[columns.STATUS], columns.STATUS, 110),
