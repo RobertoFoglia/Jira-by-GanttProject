@@ -66,3 +66,19 @@ def test_workflow_warnings_for_unmapped_or_contradicting_statuses(fake_jira: Fak
     assert any("'Working' is in the Jira category 'done'" in w for w in result.warnings)
     assert any("'Strange' is not in the stream workflow" in w for w in result.warnings)
     assert not any("Approved" in w for w in result.warnings)
+
+
+def test_union_of_tickets_and_jqls_minus_exclusions(stream_example: FakeJira, client: JiraClient) -> None:
+    stream_example.add(raw_issue("OT-1", "Task", "Other task"), raw_issue("OT-2", "Task", "Another task"))
+    stream_example.queries["labels = other"] = ["OT-1", "OT-2"]
+    perimeter = Perimeter(tickets=["FD-1"], jqls=["labels = other"], exclude=["FD-2", "OT-2"])
+    result = fetch_stream_issues(client, perimeter)
+    # FD-2 is excluded with its sub-tasks FD-21 and FD-22; OT-2 is excluded although the JQL finds it
+    assert set(result.issues) == {"FD-1", "FD-3", "FD-4", "OT-1"}
+    assert "OT-2" not in result.seed_keys
+
+
+def test_excluded_epic_keeps_its_stories_without_the_epic(stream_example: FakeJira, client: JiraClient) -> None:
+    result = fetch_stream_issues(client, Perimeter(tickets=["FD-3"], exclude=["FD-1"]))
+    assert set(result.issues) == {"FD-3"}
+    assert result.issues["FD-3"].epic_key is None

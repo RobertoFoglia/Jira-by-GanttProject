@@ -12,13 +12,20 @@ def test_perimeter_normalizes_ticket_keys() -> None:
     assert perimeter.describe() == "Tickets: FD-1, FD-2"
 
 
-@pytest.mark.parametrize(
-    "data",
-    [{}, {"tickets": ["FD-1"], "jql": "project = FD"}, {"jql": "   "}],
-)
-def test_perimeter_requires_exactly_one_source(data: dict[str, object]) -> None:
-    with pytest.raises(ValidationError, match="exactly one of the two"):
+@pytest.mark.parametrize("data", [{}, {"jql": "   "}, {"tickets": [], "jqls": [" "]}])
+def test_perimeter_needs_a_ticket_or_a_jql(data: dict[str, object]) -> None:
+    with pytest.raises(ValidationError, match="at least one ticket or one JQL"):
         Perimeter.model_validate(data)
+
+
+def test_perimeter_is_a_union_and_reads_the_older_form() -> None:
+    perimeter = Perimeter.model_validate(
+        {"tickets": ["fd-1"], "jqls": ["project = FD", "project = FD"], "exclude": ["fd-9"]}
+    )
+    assert (perimeter.tickets, perimeter.jqls, perimeter.exclude) == (["FD-1"], ["project = FD"], ["FD-9"])
+    assert perimeter.describe() == "Tickets: FD-1; JQL: project = FD; Excluded: FD-9"
+    older = Perimeter.model_validate({"ticket": ["FD-1"], "jql": "labels = x"})
+    assert (older.tickets, older.jqls) == (["FD-1"], ["labels = x"])
 
 
 def test_perimeter_rejects_invalid_keys() -> None:

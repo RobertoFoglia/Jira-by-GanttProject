@@ -16,6 +16,9 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Changed
 
+- **Perimeter as a union**: tickets, several JQL queries and exclusions together (`[perimeter]` with `tickets`,
+  `jqls`, `exclude`); new commands `stream show`, `stream add`, `stream remove`, `stream exclude`, `stream include`, with
+  the history of the changes in `stream.toml`. `stream create --jql` is repeatable and combinable with `--ticket`.
 - **Stream workflow**: each `stream.toml` maps Jira status names to phases (`[workflow]`, editable by hand, defaults
   from a real workflow). Closed issues now **end when they became ready (Approved)**, not on the resolution date that
   Jira rewrites on release. New columns "Under review since" and "Released on"; % complete from Jira time tracking;

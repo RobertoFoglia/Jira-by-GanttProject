@@ -1,7 +1,7 @@
 """Streams on disk: `streams/<slug>/` with the definition and the versions of the `.gan`.
 
 Versions: `<slug>-v<NNN>-<YYYY-MM-DD>.gan`, next to `.export.json` (Jira snapshot) and `.diff.md` (report).
-Every run adds a version; no existing file is ever overwritten.
+Every run adds a version; no existing file is ever overwritten, except `stream.toml`, the definition.
 """
 
 import re
@@ -92,6 +92,15 @@ class StreamStore:
         write_new(directory / DEFINITION_FILE, tomli_w.dumps(_definition_to_toml(definition)).encode("utf-8"))
         return directory
 
+    def save_definition(self, definition: StreamDefinition) -> None:
+        """Rewrites `stream.toml` of an existing stream: the only file in `streams/` that may change."""
+        path = self.directory(definition.slug) / DEFINITION_FILE
+        if not path.exists():
+            raise StreamError(f"stream '{definition.slug}' does not exist: {path} is missing")
+        temporary = path.with_suffix(".toml.tmp")
+        temporary.write_bytes(tomli_w.dumps(_definition_to_toml(definition)).encode("utf-8"))
+        temporary.replace(path)
+
 
 def write_new(path: Path, content: bytes) -> None:
     """Writes a new file; stops if it already exists, never overwrites."""
@@ -105,4 +114,6 @@ def write_new(path: Path, content: bytes) -> None:
 def _definition_to_toml(definition: StreamDefinition) -> dict[str, Any]:
     data = definition.model_dump(exclude={"slug"}, exclude_none=True)  # native TOML dates
     data["perimeter"] = {k: v for k, v in data["perimeter"].items() if v}
+    if not data["perimeter_history"]:
+        del data["perimeter_history"]
     return data

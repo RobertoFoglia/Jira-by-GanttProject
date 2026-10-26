@@ -59,7 +59,7 @@ def test_toml_uses_english_keys(store: StreamStore) -> None:
     text = (store.directory("digital-signature") / "stream.toml").read_text()
     assert 'name = "Digital signature"' in text
     assert "[perimeter]" in text
-    assert "jql = " in text
+    assert "jqls = " in text
     assert "tickets" not in text
 
 

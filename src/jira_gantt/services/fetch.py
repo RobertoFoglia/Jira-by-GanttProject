@@ -1,9 +1,10 @@
 """Collecting the issues of a stream from Jira.
 
-- List of tickets: every ticket with everything below it (epic → stories and tasks → sub-tasks).
-- JQL: the results and their sub-tasks.
-In both cases the missing ancestors are added (story of a sub-task, epic of a story), so the hierarchy in the Gantt is
-complete.
+The perimeter is the union of:
+- tickets: every ticket with everything below it (epic → stories and tasks → sub-tasks);
+- JQL queries: the results and their sub-tasks.
+Then the missing ancestors are added (story of a sub-task, epic of a story), so the hierarchy in the Gantt is complete.
+Excluded issues are left out with their sub-tasks; the stories of an excluded epic stay, without the epic.
 """
 
 from collections.abc import Iterable, Iterator
@@ -42,19 +43,25 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Work
     ids = resolve_field_ids(client.fields())
     collector = _Collector(client, ids, workflow or Workflow())
 
+    excluded = set(perimeter.exclude)
+    seeds: list[str] = []
+    containers: list[str] = []
     if perimeter.tickets:
-        seeds = collector.add_by_template(JQL_BY_KEY, perimeter.tickets)
+        seeds += collector.add_by_template(JQL_BY_KEY, perimeter.tickets)
         missing = [key for key in perimeter.tickets if key not in collector.issues]
         if missing:
             raise JiraRequestError(f"tickets not found on Jira (or not visible with this token): {', '.join(missing)}")
         collector.add_epic_children([k for k in seeds if collector.issues[k].kind is IssueKind.EPIC])
-        containers = [k for k, issue in collector.issues.items() if issue.kind in _CONTAINERS]
-    else:
-        seeds = collector.add_jql(perimeter.jql or "")  # Perimeter guarantees a JQL when there are no tickets
-        containers = [k for k in seeds if collector.issues[k].kind in _CONTAINERS]
-    collector.add_by_template(JQL_CHILDREN_BY_PARENT, containers)
+        containers += [k for k, issue in collector.issues.items() if issue.kind in _CONTAINERS]
+    for jql in perimeter.jqls:
+        found = collector.add_jql(jql)
+        seeds += [key for key in found if key not in seeds]
+        containers += [k for k in found if collector.issues[k].kind in _CONTAINERS]
+    collector.add_by_template(JQL_CHILDREN_BY_PARENT, [k for k in containers if k not in excluded])
 
-    collector.add_ancestors()
+    collector.add_ancestors(excluded)
+    collector.exclude(excluded)
+    seeds = [key for key in seeds if key in collector.issues]
     collector.add_history(status_categories(client.statuses()))
     collector.check_workflow()
     if ids.epic_link is None:
@@ -109,8 +116,8 @@ class _Collector:
                 seen[issue.status] = self.workflow.check(issue.status, issue.status_category)
         self.warnings.extend(warning for warning in seen.values() if warning)
 
-    def add_ancestors(self) -> None:
-        while wanted := self._missing_ancestors():
+    def add_ancestors(self, excluded: set[str]) -> None:
+        while wanted := self._missing_ancestors() - excluded:  # an excluded ancestor is never fetched
             self.add_by_template(JQL_BY_KEY, sorted(wanted))
             unresolved = wanted - self.issues.keys()
             if unresolved:  # deleted, or not visible with this token
@@ -124,6 +131,13 @@ class _Collector:
             for key in (issue.parent_key, issue.epic_key)
             if key and key not in self.issues
         }
+
+    def exclude(self, excluded: set[str]) -> None:
+        """Drops the excluded issues and their sub-tasks; issues of an excluded epic stay, without the epic."""
+        gone = {key for key, issue in self.issues.items() if key in excluded or issue.parent_key in excluded}
+        for key in gone:
+            del self.issues[key]
+        self._detach(excluded)
 
     def _detach(self, unresolved: set[str]) -> None:
         for issue in self.issues.values():

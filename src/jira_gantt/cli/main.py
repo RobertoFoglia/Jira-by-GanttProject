@@ -18,7 +18,8 @@ from jira_gantt.jira.errors import JiraError
 from jira_gantt.jira.token import delete_token, save_token
 from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
-from jira_gantt.services.streams import StreamError
+from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
+from jira_gantt.services.streams import StreamError, StreamStore
 
 app = typer.Typer(help="Follows project streams between Jira and GanttProject.", no_args_is_help=True)
 token_app = typer.Typer(help="Personal Jira token, kept in the Keychain.", no_args_is_help=True)
@@ -100,7 +101,7 @@ def stream_create(
         list[str] | None,
         typer.Option("--ticket", "-t", help="Jira tickets (repeatable, or comma-separated)."),
     ] = None,
-    jql: Annotated[str | None, typer.Option("--jql", help="JQL query defining the perimeter.")] = None,
+    jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL query in the perimeter (repeatable).")] = None,
     slug: Annotated[str | None, typer.Option(help="Stream identifier; derived from the name by default.")] = None,
     description: Annotated[str, typer.Option("--description", help="Stream description.")] = "",
     start_date: Annotated[
@@ -108,13 +109,12 @@ def stream_create(
         typer.Option("--start-date", help="YYYY-MM-DD; today by default.", metavar="YYYY-MM-DD"),
     ] = None,
 ) -> None:
-    """Creates a stream from a list of tickets or a JQL, with the first version of the .gan."""
+    """Creates a stream from tickets and/or JQL queries, with the first version of the .gan."""
     settings = _settings()
-    keys = [key for value in tickets or [] for key in value.split(",")]
     with _errors():
         request = CreateStreamRequest(
             name=name,
-            perimeter=Perimeter(tickets=keys, jql=jql),
+            perimeter=Perimeter(tickets=_keys(tickets), jqls=jqls or []),
             slug=slug,
             description=description,
             start_date=_parse_date(start_date),
@@ -127,6 +127,74 @@ def stream_create(
     console.print(f"  issues: {summary.total} ({summary.done} closed), to estimate: {len(summary.to_estimate)}")
     console.print(f"  report: {result.report}")
     console.print(f"problems: {summary.problems}")
+
+
+@stream_app.command("show")
+def stream_show(slug: Annotated[str, typer.Argument(help="Stream identifier.")]) -> None:
+    """Shows the definition of a stream: perimeter, exclusions and their history."""
+    settings = _settings()
+    with _errors():
+        definition = StreamStore(settings.streams_dir).load(slug)
+    console.print(f"[bold]{definition.name}[/bold] ({definition.slug})")
+    if definition.description:
+        console.print(f"  {definition.description}")
+    console.print(f"  tickets: {', '.join(definition.perimeter.tickets) or '-'}")
+    for jql in definition.perimeter.jqls:
+        console.print(f"  JQL: {jql}")
+    console.print(f"  excluded: {', '.join(definition.perimeter.exclude) or '-'}")
+    console.print(f"  file: {StreamStore(settings.streams_dir).directory(slug) / 'stream.toml'}")
+    for change in definition.perimeter_history:
+        console.print(f"  {change.at:%Y-%m-%d %H:%M} {change.change}")
+
+
+@stream_app.command("add")
+def stream_add(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    tickets: Annotated[list[str] | None, typer.Option("--ticket", "-t", help="Jira tickets to add.")] = None,
+    jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL queries to add.")] = None,
+) -> None:
+    """Adds tickets or JQL queries to the perimeter; the issues enter the Gantt at the next pull."""
+    _edit(slug, PerimeterEdit(add_tickets=_keys(tickets), add_jqls=jqls or []))
+
+
+@stream_app.command("remove")
+def stream_remove(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    tickets: Annotated[list[str] | None, typer.Option("--ticket", "-t", help="Jira tickets to remove.")] = None,
+    jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL queries to remove.")] = None,
+) -> None:
+    """Removes tickets or JQL queries; their issues stay in the Gantt, marked as removed from the perimeter."""
+    _edit(slug, PerimeterEdit(remove_tickets=_keys(tickets), remove_jqls=jqls or []))
+
+
+@stream_app.command("exclude")
+def stream_exclude(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    keys: Annotated[list[str], typer.Argument(help="Issues to leave out, even if a ticket or a JQL finds them.")],
+) -> None:
+    """Leaves issues out of the stream (with their sub-tasks)."""
+    _edit(slug, PerimeterEdit(exclude=_keys(keys)))
+
+
+@stream_app.command("include")
+def stream_include(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    keys: Annotated[list[str], typer.Argument(help="Excluded issues to bring back.")],
+) -> None:
+    """Brings back issues excluded earlier."""
+    _edit(slug, PerimeterEdit(include=_keys(keys)))
+
+
+def _edit(slug: str, edit: PerimeterEdit) -> None:
+    settings = _settings()
+    with _errors():
+        definition = edit_perimeter(StreamStore(settings.streams_dir), slug, edit, clock.now())
+    console.print(f"Perimeter of [bold]{slug}[/bold] updated: {definition.perimeter.describe()}")
+    console.print("The changes reach the Gantt at the next `jira-gantt pull`.")
+
+
+def _keys(values: list[str] | None) -> list[str]:
+    return [key for value in values or [] for key in value.split(",")]
 
 
 def _parse_date(value: str | None) -> date | None:

@@ -78,7 +78,7 @@ def test_create_stream_from_jql_with_start_date(settings: Settings, stream_examp
     )
     assert result.exit_code == 0, result.output
     toml = (stream_dir(settings) / "stream.toml").read_text(encoding="utf-8")
-    assert 'jql = "labels = signature"' in toml
+    assert 'jqls = [\n    "labels = signature",\n]' in toml
     assert "start_date = 2026-11-02" in toml
 
 
@@ -95,8 +95,7 @@ def test_existing_stream_is_not_recreated(settings: Settings, stream_example: Fa
 @pytest.mark.parametrize(
     ("args", "message"),
     [
-        (["stream", "create", "X"], "exactly one of the two"),
-        (["stream", "create", "X", "-t", "FD-1", "--jql", "a"], "exactly one of the two"),
+        (["stream", "create", "X"], "at least one ticket or one JQL"),
         (["stream", "create", "X", "-t", "FD-99"], "FD-99"),
         (["stream", "create", "X", "-t", "FD-1", "--start-date", "22/10/2026"], "YYYY-MM-DD"),
     ],
@@ -142,3 +141,17 @@ def test_missing_jira_url_is_explained(tmp_path: Path, monkeypatch: pytest.Monke
     assert result.exit_code == 1
     assert "JIRA_GANTT_JIRA_URL" in result.output
     assert "Traceback" not in result.output
+
+
+@pytest.mark.usefixtures("with_token")
+def test_perimeter_commands(settings: Settings, stream_example: FakeJira) -> None:
+    assert runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"]).exit_code == 0
+    added = runner.invoke(app, ["stream", "add", "digital-signature", "--jql", "labels = signature", "-t", "FD-9"])
+    assert added.exit_code == 0, added.output
+    assert runner.invoke(app, ["stream", "exclude", "digital-signature", "FD-4"]).exit_code == 0
+    shown = runner.invoke(app, ["stream", "show", "digital-signature"])
+    assert "tickets: FD-1, FD-9" in shown.output
+    assert "JQL: labels = signature" in shown.output
+    assert "excluded: FD-4" in shown.output
+    assert "added ticket FD-9" in shown.output
+    assert runner.invoke(app, ["stream", "remove", "digital-signature", "-t", "FD-7"]).exit_code == 1

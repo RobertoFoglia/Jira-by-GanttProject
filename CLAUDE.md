@@ -49,7 +49,7 @@ dependencies, task names and manual tasks. Therefore:
 | Item | Rule | Example |
 |---|---|---|
 | Stream identifier | kebab-case slug, lowercase, no spaces or accents; never changes | `digital-signature` |
-| Definition | `streams/<slug>/stream.toml`: `name`, `description`, `perimeter` (`tickets = [...]` or `jql = "..."`), `start_date` (optional), `created_at` | `streams/digital-signature/stream.toml` |
+| Definition | `streams/<slug>/stream.toml`: `name`, `description`, `start_date` (optional), `created_at`, `[perimeter]` (`tickets`, `jqls`, `exclude`), `[workflow]`, `perimeter_history`. **The only file in `streams/` that may change**: edit it by hand or with `stream add/remove/exclude/include` | `streams/digital-signature/stream.toml` |
 | `.gan` version | `streams/<slug>/<slug>-v<NNN>-<YYYY-MM-DD>.gan`: three-digit sequence number (certain order, even with several versions on the same day) and run date | `digital-signature-v001-2026-10-22.gan` |
 | Jira snapshot of the version | next to the `.gan`, same name: `.export.json` | `digital-signature-v001-2026-10-22.export.json` |
 | Version report | next to the `.gan`: `.diff.md` | `digital-signature-v001-2026-10-22.diff.md` |
@@ -66,7 +66,7 @@ dependencies, task names and manual tasks. Therefore:
 
 | Topic | Decision |
 |---|---|
-| Stream perimeter | **list of tickets** (any type): each ticket with everything below it (epic → stories and tasks → sub-tasks), plus the ancestors as containers; or **JQL**: the results, their sub-tasks and the ancestors. A non-existent ticket blocks the creation |
+| Stream perimeter | the **union** of **tickets** (any type: each ticket with everything below it, epic → stories and tasks → sub-tasks) and **JQL queries** (the results and their sub-tasks), plus the ancestors as containers, **minus the excluded issues** (with their sub-tasks; the stories of an excluded epic stay, without the epic). A non-existent ticket blocks the run. The older form (`ticket`, single `jql`) is still read. Changes are recorded in `perimeter_history`; issues added or removed enter or leave the Gantt at the next pull, removed ones stay marked as removed from the perimeter |
 | Output | native `.gan` only. MSPDI and MPX do not carry baselines, neither on import nor on export (verified in the code) |
 | Base of each version | the latest version of the stream: everything is kept (manual tasks, notes, colors, resources, views, baselines, dates, durations) |
 | Issues already present | the `.gan` wins: dates, durations, name, position and dependencies stay. Only the informational columns and the 100% for Done issues are updated; Jira divergences go into the report |
@@ -204,8 +204,9 @@ Conventions:
 uv sync                                    # creates the environment and installs the locked dependencies
 uv run jira-gantt token set                # asks for the token (hidden input) and saves it in the Keychain
 uv run jira-gantt token check              # tries the token on /rest/api/2/myself, without showing it
-uv run jira-gantt stream create "Digital signature" --ticket PROJ-12,PROJ-40   # or --jql "…"; [--slug] [--description] [--start-date YYYY-MM-DD]
-uv run jira-gantt stream list
+uv run jira-gantt stream create "Digital signature" --ticket PROJ-12,PROJ-40   # and/or --jql "…" (repeatable); [--slug] [--description] [--start-date YYYY-MM-DD]
+uv run jira-gantt stream show digital-signature           # perimeter, exclusions and their history
+uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "…"   # stream remove … / exclude KEY… / include KEY…
 uv run jira-gantt update digital-signature [--baseline "Week 2026-W43"]   # reads Jira and adds a version
 uv run jira-gantt versions digital-signature  # list of versions with date, tasks, baselines, problems
 uv run jira-gantt verify streams/digital-signature/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
@@ -230,7 +231,8 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
   the report.
 - **The Jira token lives only in the macOS Keychain**, through `keyring`. Never in the repository, in `export.json`, in
   `.env`, in logs, in error messages or on the command line. Claude does not read it and does not print it.
-- **Never overwrite or delete** files in `streams/`: every run adds a new version of the stream.
+- **Never overwrite or delete** files in `streams/`: every run adds a new version of the stream. The only exception is
+  `stream.toml`, the definition of the stream (perimeter and workflow), rewritten atomically.
 - **Task `id`s stay stable** across versions: baselines are linked to tasks by `id`. The link between task and issue
   is the "Jira ID" column.
 - Every `.gan` produced must pass validation against `ganttproject-3.4.xsd` before it is delivered.
