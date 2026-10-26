@@ -39,6 +39,7 @@ def test_create_stream_from_tickets(settings: Settings, stream_example: FakeJira
         "digital-signature-v001-2026-10-22.diff.md",
         "digital-signature-v001-2026-10-22.export.json",
         "digital-signature-v001-2026-10-22.gan",
+        "digital-signature-v001-2026-10-22.plan.json",
         "stream.toml",
     ]
     gan = folder / "digital-signature-v001-2026-10-22.gan"
@@ -155,3 +156,19 @@ def test_perimeter_commands(settings: Settings, stream_example: FakeJira) -> Non
     assert "excluded: FD-4" in shown.output
     assert "added ticket FD-9" in shown.output
     assert runner.invoke(app, ["stream", "remove", "digital-signature", "-t", "FD-7"]).exit_code == 1
+
+
+@pytest.mark.usefixtures("with_token")
+def test_pull_versions_and_rollback_commands(settings: Settings, stream_example: FakeJira) -> None:
+    assert runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"]).exit_code == 0
+    pulled = runner.invoke(app, ["pull", "digital-signature"])
+    assert pulled.exit_code == 0, pulled.output
+    assert "v002 built on v001" in pulled.output
+    assert "baseline: Before pull 2026-10-22" in pulled.output
+    rolled = runner.invoke(app, ["rollback", "digital-signature", "v001"])
+    assert "v003 created as a copy of v001" in rolled.output
+    listed = runner.invoke(app, ["versions", "digital-signature"])
+    assert "v002" in listed.output
+    assert "rollback of v001" in listed.output
+    assert "pushed: never" in listed.output
+    assert runner.invoke(app, ["rollback", "digital-signature", "v009"]).exit_code == 1

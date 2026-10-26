@@ -1,0 +1,105 @@
+# {{ s.stream_name }} — {{ s.version }} of {{ s.day.isoformat() }}
+
+Pull from Jira into stream `{{ s.slug }}`: new version built on {{ s.previous }}.
+
+- **Perimeter**: {{ s.perimeter }}
+- **Baseline with the dates before the pull**: "{{ s.baseline }}" (select it in GanttProject to see what moved)
+- **Issues in the Gantt**: {{ s.total }}
+
+## New issues ({{ s.added | length }})
+
+{% for key, name in s.added %}
+- {{ key }} — {{ name }}
+{% else %}
+None.
+{% endfor %}
+
+## Dates moved by Jira facts ({{ s.moved | length }})
+
+{% if s.moved %}
+Issues started, ready or released: their dates follow the Jira history.
+
+{% for key, before, after in s.moved %}
+- {{ key }}: {{ before }} ⇒ {{ after }}
+{% endfor %}
+{% else %}
+None.
+{% endif %}
+
+## Status changes ({{ s.status_changes | length }})
+
+{% for key, before, after in s.status_changes %}
+- {{ key }}: {{ before }} → {{ after }}
+{% else %}
+None.
+{% endfor %}
+
+## Renamed on Jira ({{ s.renamed | length }})
+
+{% for key, before, after in s.renamed %}
+- {{ key }}: "{{ before }}" → "{{ after }}"
+{% else %}
+None.
+{% endfor %}
+
+## To check: blocked or late ({{ s.red | length }})
+
+{% for status, key, summary in s.red %}
+- **{{ status }}** — {{ key }} — {{ summary }}
+{% else %}
+None.
+{% endfor %}
+
+## At risk ({{ s.at_risk | length }})
+
+{% for key, summary, reasons in s.at_risk %}
+- {{ key }} — {{ summary }}: {{ reasons | join("; ") }}
+{% else %}
+None.
+{% endfor %}
+
+## Jira values not applied ({{ s.divergences | length }})
+
+{% if s.divergences %}
+To-do issues keep the planning of the `.gan`, which is the source of truth.
+
+{% for key, text in s.divergences %}
+- {{ key }}: {{ text }}
+{% endfor %}
+{% else %}
+None.
+{% endif %}
+{% if s.kept_changes %}
+
+## Planning changes kept from the `.gan` (not yet pushed to Jira)
+
+{% for change in s.kept_changes %}
+- {{ change }}
+{% endfor %}
+{% endif %}
+{% if s.gone %}
+
+## No longer in the stream ({{ s.gone | length }})
+
+They stay in the Gantt, marked in the Status column.
+
+{% for key, status in s.gone %}
+- {{ key }}: {{ status }}
+{% endfor %}
+{% endif %}
+{% if s.rekeyed %}
+
+## Keys changed on Jira ({{ s.rekeyed | length }})
+
+{% for old, new in s.rekeyed %}
+- {{ old }} → {{ new }}
+{% endfor %}
+{% endif %}
+{% if s.warnings %}
+
+## Warnings
+
+{% for warning in s.warnings %}
+- {{ warning }}
+{% endfor %}
+{% endif %}

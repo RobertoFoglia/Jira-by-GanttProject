@@ -25,7 +25,7 @@ made of a set of Jira epics or tickets: for example "Digital signature" or "Arch
 Each stream has **one `.gan` file representing it**, which evolves through **successive versions**:
 
 1. **The stream is defined** once: name, description and Jira perimeter (epic keys or a JQL).
-2. **Every run adds a new version** of the stream's `.gan`, built on the previous one. It takes from Jira what is
+2. **Every pull adds a new version** of the stream's `.gan`, built on the previous one. It takes from Jira what is
    missing (new issues) and updates the descriptive information. Previous versions are never touched.
 3. **Planning is done by hand in GanttProject** on the latest version: dates, durations, dependencies, planning-only
    tasks.
@@ -53,9 +53,9 @@ dependencies, task names and manual tasks. Therefore:
 | `.gan` version | `streams/<slug>/<slug>-v<NNN>-<YYYY-MM-DD>.gan`: three-digit sequence number (certain order, even with several versions on the same day) and run date | `digital-signature-v001-2026-10-22.gan` |
 | Jira snapshot of the version | next to the `.gan`, same name: `.export.json` | `digital-signature-v001-2026-10-22.export.json` |
 | Version report | next to the `.gan`: `.diff.md` | `digital-signature-v001-2026-10-22.diff.md` |
-| Log of a Jira import | `streams/<slug>/import-YYYY-MM-DD.md` | `import-2026-10-29.md` |
+| Version record | next to the `.gan`: `.plan.json`, the planning the application wrote (start, duration, % by Jira ID), origin (create, pull, rollback) and source version | `digital-signature-v002-2026-10-29.plan.json` |
 | Inside the `.gan` | `<project name>` = stream name; `<description>` = description and perimeter; epics are the top-level tasks | `name="Digital signature"` |
-| Baselines | `Stream created` (in `v001`, at creation); then `Week YYYY-Www` | `Week 2026-W43` |
+| Baselines | `Stream created` (in `v001`); `Before pull YYYY-MM-DD` (at every pull, the dates of the previous version); `Week YYYY-Www` (weekly) | `Before pull 2026-10-29` |
 
 - **Every run is additive**: it always creates a new file starting from the latest version of the stream and never
   overwrites or deletes previous versions, reports or snapshots.
@@ -68,10 +68,11 @@ dependencies, task names and manual tasks. Therefore:
 |---|---|
 | Stream perimeter | the **union** of **tickets** (any type: each ticket with everything below it, epic → stories and tasks → sub-tasks) and **JQL queries** (the results and their sub-tasks), plus the ancestors as containers, **minus the excluded issues** (with their sub-tasks; the stories of an excluded epic stay, without the epic). A non-existent ticket blocks the run. The older form (`ticket`, single `jql`) is still read. Changes are recorded in `perimeter_history`; issues added or removed enter or leave the Gantt at the next pull, removed ones stay marked as removed from the perimeter |
 | Output | native `.gan` only. MSPDI and MPX do not carry baselines, neither on import nor on export (verified in the code) |
-| Base of each version | the latest version of the stream: everything is kept (manual tasks, notes, colors, resources, views, baselines, dates, durations) |
-| Issues already present | the `.gan` wins: dates, durations, name, position and dependencies stay. Only the informational columns and the 100% for Done issues are updated; Jira divergences go into the report |
+| Base of each version | `pull` copies the latest version: everything is kept (manual tasks, notes, colors, resources, views, baselines, dates, durations). The previous files are never touched; `rollback vNNN` adds a new version identical to an older one |
+| Issues already present | matched **only by Jira ID** (the key never changes; if an issue moves to another project, Jira answers to the old key and the column is updated). **From Jira**: name (summary), informational columns, status, and the **dates of issues started, ready, released or discarded** (facts of the history). **From the `.gan`**: structure, dependencies, manual tasks, colors chosen by hand, the user's text in notes, and the **dates of to-do issues**; Jira estimates and due dates that differ go into the report. % complete: 100 when ready; otherwise from Jira, unless changed in the `.gan` and not yet pushed |
 | New issues | nested under their story or epic; duration from the estimate (28,800 s = 1 day); FS from "blocks" links; they start on the stream `start_date` (if missing: the day of the run) or after their predecessors; without an estimate they last 1 day with "Estimate source" = "to estimate" |
-| Issues gone from the perimeter | they stay in the file, with Status = "no longer in Jira (date)" |
+| Issues gone from the perimeter | they stay in the file, with Status = "removed from perimeter (date)" if the issue still exists on Jira, "no longer in Jira (date)" otherwise; light grey |
+| Changes not yet pushed | before a pull, the latest `.gan` is compared with the planning Jira knows (the last push of that version, otherwise its `.plan.json`, otherwise the "Stream created" baseline). If start, duration or % changed by hand and were never pushed, the pull **stops** and suggests `push`; with `pull --merge` the `.gan` keeps them and the report lists them |
 | First version of a stream | generated entirely from Jira, with the same rules as new issues, and it already contains a **"Stream created"** baseline with the dates of every task (summaries included) as created: it is the starting reference of the stream |
 | Stream workflow | each stream maps Jira **status names to phases** in the `[workflow]` section of `stream.toml` (`models/workflow.py`): to do, in progress, in review, ready, released, suspended, discarded. The Jira category is not reliable (in the real workflow Approved and Released are both *done*, and "Working" is *done* by mistake, mapped to in progress). Defaults come from the real workflow (English and Italian names), editable by hand per stream. Statuses missing from the map fall back to their category; missing or contradicting statuses are listed in the report |
 | Dates from the Jira history | read for **every** issue (suspended statuses are in the *new* category). Start = **first transition to an in-progress or in-review status**. **End of a closed issue = first transition to a ready status (Approved)**, then released, then the resolution date: Jira rewrites the resolution date on release, which can be months later. Released is only information ("Released on" column). In-progress issues: from the start until the start date plus the remaining estimate. Dependencies do not move issues already started or closed. "Under review since" = start of the current review |
@@ -90,7 +91,7 @@ dependencies, task names and manual tasks. Therefore:
 |---|---|---|---|
 | 1 | Creation of a stream from a list of tickets or a JQL, with version `v001` | `stream create` | done (2026-10-22), tested with a fake Jira and on the real Jira |
 | – | Token in the Keychain | `token set / check / delete` | done |
-| – | New version of an existing stream, merged from the previous one | `update` | to do |
+| – | New version of an existing stream from Jira, merged with the latest one; list of versions; rollback | `pull [--merge]`, `versions`, `rollback` | done (2026-10-26) |
 | – | List of versions, weekly baselines, `.gan` → Jira import | `versions`, `--baseline`, `import` | to do |
 
 # Technology stack
@@ -207,8 +208,9 @@ uv run jira-gantt token check              # tries the token on /rest/api/2/myse
 uv run jira-gantt stream create "Digital signature" --ticket PROJ-12,PROJ-40   # and/or --jql "…" (repeatable); [--slug] [--description] [--start-date YYYY-MM-DD]
 uv run jira-gantt stream show digital-signature           # perimeter, exclusions and their history
 uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "…"   # stream remove … / exclude KEY… / include KEY…
-uv run jira-gantt update digital-signature [--baseline "Week 2026-W43"]   # reads Jira and adds a version
-uv run jira-gantt versions digital-signature  # list of versions with date, tasks, baselines, problems
+uv run jira-gantt pull digital-signature [--merge]   # reads Jira and adds a version (stops on changes not yet pushed)
+uv run jira-gantt versions digital-signature  # versions with date, origin, tasks, baselines, pushes
+uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
 uv run jira-gantt verify streams/digital-signature/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
 uv run jira-gantt import digital-signature    # preview towards Jira of the latest version (no writes)
 uv run jira-gantt import digital-signature --apply   # writes due dates and estimates, after confirmation

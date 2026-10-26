@@ -1,6 +1,7 @@
 """Streams on disk: `streams/<slug>/` with the definition and the versions of the `.gan`.
 
-Versions: `<slug>-v<NNN>-<YYYY-MM-DD>.gan`, next to `.export.json` (Jira snapshot) and `.diff.md` (report).
+Versions: `<slug>-v<NNN>-<YYYY-MM-DD>.gan`, next to `.export.json` (Jira snapshot), `.plan.json` (what the application
+wrote) and `.diff.md` (report). Pushes to Jira: `push-<YYYY-MM-DD>-v<NNN>.md` (log) and `.json` (planning written).
 Every run adds a version; no existing file is ever overwritten, except `stream.toml`, the definition.
 """
 
@@ -15,9 +16,11 @@ from typing import Any
 import tomli_w
 
 from jira_gantt.models.stream import StreamDefinition
+from jira_gantt.models.version import PushRecord, VersionRecord
 
 DEFINITION_FILE = "stream.toml"
 _VERSION_FILE = re.compile(r"^(?P<slug>[a-z0-9-]+)-v(?P<number>\d{3,})-(?P<day>\d{4}-\d{2}-\d{2})\.gan$")
+_PUSH_FILE = re.compile(r"^push-(?P<day>\d{4}-\d{2}-\d{2})-v(?P<number>\d{3,})(?:-(?P<n>\d+))?\.json$")
 
 
 class StreamError(Exception):
@@ -51,6 +54,16 @@ class VersionFiles:
     def report(self) -> Path:
         return self.gan.with_name(self.gan.name.removesuffix(".gan") + ".diff.md")
 
+    @property
+    def record(self) -> Path:
+        return self.gan.with_name(self.gan.name.removesuffix(".gan") + ".plan.json")
+
+    def read_record(self) -> VersionRecord | None:
+        """What the application wrote in this version; None for versions created before records existed."""
+        if not self.record.exists():
+            return None
+        return VersionRecord.model_validate_json(self.record.read_bytes())
+
 
 class StreamStore:
     def __init__(self, root: Path) -> None:
@@ -82,6 +95,39 @@ class StreamStore:
         existing = self.versions(slug)
         number = existing[-1].number + 1 if existing else 1
         return VersionFiles(number, day, self.directory(slug) / f"{slug}-v{number:03d}-{day.isoformat()}.gan")
+
+    def version(self, slug: str, label: str) -> VersionFiles:
+        """A version by label, e.g. "v003" or "3"."""
+        number = int(label.lower().removeprefix("v")) if label.lower().removeprefix("v").isdigit() else -1
+        for version in self.versions(slug):
+            if version.number == number:
+                return version
+        raise StreamError(f"version {label!r} of '{slug}' does not exist")
+
+    def latest(self, slug: str) -> VersionFiles:
+        versions = self.versions(slug)
+        if not versions:
+            raise StreamError(f"stream '{slug}' has no versions yet")
+        return versions[-1]
+
+    def pushes(self, slug: str) -> list[tuple[Path, PushRecord]]:
+        """The pushes to Jira, oldest first."""
+        directory = self.directory(slug)
+        found = []
+        for path in sorted(directory.glob("push-*.json")) if directory.exists() else []:
+            if _PUSH_FILE.match(path.name):
+                found.append((path, PushRecord.model_validate_json(path.read_bytes())))
+        return sorted(found, key=lambda pair: pair[1].pushed_at)
+
+    def next_push_files(self, slug: str, day: date, version: int) -> tuple[Path, Path]:
+        """(log .md, record .json) of a new push; a second push on the same day gets a suffix."""
+        directory = self.directory(slug)
+        base = f"push-{day.isoformat()}-v{version:03d}"
+        n = 1
+        while (directory / f"{base}{'' if n == 1 else f'-{n}'}.json").exists():
+            n += 1
+        name = f"{base}{'' if n == 1 else f'-{n}'}"
+        return directory / f"{name}.md", directory / f"{name}.json"
 
     def create_directory(self, definition: StreamDefinition) -> Path:
         """Creates `streams/<slug>/` with `stream.toml`. Fails if the stream already exists."""

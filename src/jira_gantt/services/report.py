@@ -96,4 +96,9 @@ _ENV = Environment(
 
 
 def render_creation_report(summary: CreationSummary) -> str:
-    return _ENV.get_template("creation_report.md.j2").render(s=summary)
+    return render_template("creation_report.md.j2", summary)
+
+
+def render_template(name: str, summary: object) -> str:
+    """Renders a report template of `resources/templates/`, with the summary available as `s`."""
+    return _ENV.get_template(name).render(s=summary)

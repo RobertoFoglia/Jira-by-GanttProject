@@ -24,7 +24,10 @@ from jira_gantt.workdays import WorkCalendar
 
 AT_RISK_WORKDAYS: Final = 5
 BLOCKED_STATUS_WORDS: Final = ("blocked", "blocc", "imped")  # English and Italian status names
-GONE_FROM_JIRA: Final = ("no longer in jira", "non più in jira")  # status prefix set by `update`; old Italian one
+NO_LONGER_IN_JIRA: Final = "no longer in Jira"
+REMOVED_FROM_PERIMETER: Final = "removed from perimeter"
+# status prefixes written by `pull` for issues outside the stream (plus the old Italian one)
+GONE_FROM_JIRA: Final = (NO_LONGER_IN_JIRA.lower(), REMOVED_FROM_PERIMETER, "non più in jira")
 RISK_NOTE_TITLE: Final = "At risk"
 
 
@@ -45,6 +48,10 @@ PALETTE: Final = {
     BarStatus.TO_DO: "#9E9E9E",
     BarStatus.OUTSIDE_JIRA: "#CFD8DC",
 }
+
+# colors written by earlier versions of the application (by issue type, amber for "at risk"): `pull` may recolor them
+LEGACY_COLORS: Final = frozenset({"#7b1fa2", "#2e7d32", "#1565c0", "#64b5f6", "#9e9e9e", "#FB8C00"})
+APPLICATION_COLORS: Final = frozenset(c.lower() for c in {*PALETTE.values(), *LEGACY_COLORS})
 
 # (color, code, meaning), for the report legend
 LEGEND: Final = (

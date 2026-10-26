@@ -1,0 +1,192 @@
+from datetime import date, datetime
+from pathlib import Path
+
+import pytest
+from lxml import etree
+
+from jira_gantt.config import Settings
+from jira_gantt.gan import validate
+from jira_gantt.gan.reader import GanFile, read_gan
+from jira_gantt.jira.client import JiraClient
+from jira_gantt.models.stream import Perimeter
+from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
+from jira_gantt.services.pull import UnexportedChangesError, pull_stream
+from jira_gantt.services.streams import StreamStore
+from jira_gantt.services.versions import list_versions, rollback
+from tests.conftest import JIRA_URL, NOW, TOKEN, FakeJira, raw_issue
+
+LATER = datetime(2026, 10, 29, 9, 0, tzinfo=NOW.tzinfo)  # a week later, Thursday
+
+
+@pytest.fixture
+def client() -> JiraClient:
+    return JiraClient(JIRA_URL, TOKEN)
+
+
+@pytest.fixture
+def store(settings: Settings, stream_example: FakeJira, client: JiraClient) -> StreamStore:
+    request = CreateStreamRequest(name="Digital signature", perimeter=Perimeter(tickets=["FD-1"]))
+    create_stream(request, client=client, settings=settings, now=NOW)
+    return StreamStore(settings.streams_dir)
+
+
+def edit_by_hand(path: Path, key: str, **attributes: str) -> None:
+    """What the user does in GanttProject: change a task and save the same file."""
+    tree = etree.parse(str(path), etree.XMLParser(strip_cdata=False))
+    found = tree.xpath(f"//task[customproperty[@taskproperty-id='tpc0' and @value='{key}']]")
+    assert isinstance(found, list)
+    task = found[0]
+    assert isinstance(task, etree._Element)
+    note = attributes.pop("note", None)
+    for name, value in attributes.items():
+        task.set(name, value)
+    if note is not None:
+        element = etree.Element("notes")
+        element.text = etree.CDATA(note)
+        task.insert(0, element)
+    tree.write(str(path), xml_declaration=True, encoding="UTF-8")
+
+
+def task(gan: GanFile, key: str) -> etree._Element:
+    return gan.by_key()[key].element
+
+
+def week_of_work(jira: FakeJira) -> None:
+    """On Jira: FD-3 renamed and started, FD-4 deleted, FD-5 new, FD-22 released."""
+    issues = jira.by_key()
+    jira.issues.remove(issues["FD-3"])
+    jira.issues.remove(issues["FD-4"])
+    jira.issues.remove(issues["FD-22"])
+    jira.add(
+        raw_issue(
+            "FD-3",
+            "Story",
+            "Archive of signed contracts",
+            epic="FD-1",
+            status="In Progress",
+            remaining_h=16,
+            history=[("2026-10-27", "In Progress")],
+        ),
+        raw_issue("FD-5", "Story", "Signature audit log", epic="FD-1", remaining_h=8, assignee="Anna Verdi"),
+        raw_issue(
+            "FD-22",
+            "Sub-task",
+            "Integration tests",
+            parent="FD-2",
+            status="Released",
+            spent_h=8,
+            resolved="2026-10-28",
+            history=[("2026-10-19", "In Progress"), ("2026-10-20", "Approved"), ("2026-10-28", "Released")],
+        ),
+    )
+
+
+def test_pull_adds_a_version_and_follows_jira(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    v001 = store.latest("digital-signature")
+    edit_by_hand(v001.gan, "FD-3", note="Ask the archive team first")
+    before = v001.gan.read_bytes()
+    week_of_work(stream_example)
+
+    result = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+
+    assert v001.gan.read_bytes() == before  # the latest version is never touched
+    v002 = store.latest("digital-signature")
+    assert (v002.label, result.summary.previous) == ("v002", "v001")
+    gan = read_gan(v002.gan)
+    assert validate(gan.tree) == []
+    # matched by Jira ID: the name follows Jira, the user's note stays, ids are stable
+    fd3 = task(gan, "FD-3")
+    assert fd3.get("name") == "Archive of signed contracts"
+    assert (fd3.findtext("notes") or "").startswith("Ask the archive team first")
+    assert fd3.get("id") == read_gan(v001.gan).by_key()["FD-3"].element.get("id")
+    # facts from Jira: FD-3 started on 27/10, FD-22 ends when approved (20/10), not when released (28/10)
+    assert fd3.get("start") == "2026-10-27"
+    assert task(gan, "FD-22").get("start") == "2026-10-19"
+    assert task(gan, "FD-22").get("duration") == "2"
+    # new issue under its epic, with a fresh id and its resource
+    fd5 = task(gan, "FD-5")
+    assert fd5.getparent() is task(gan, "FD-1")
+    assert int(fd5.get("id", "0")) >= 6
+    assert "Anna Verdi" in [r.get("name") for r in gan.project.iter("resource")]
+    # gone from Jira: kept and marked
+    assert ("FD-4", "no longer in Jira (2026-10-29)") in result.summary.gone
+    # the dates before the pull, as a baseline
+    assert "Before pull 2026-10-29" in gan.baselines()
+    assert "Stream created" in gan.baselines()
+    summary = result.summary
+    assert ("FD-5", "Signature audit log") in summary.added
+    assert ("FD-3", "Signed contracts archive", "Archive of signed contracts") in summary.renamed
+    assert ("FD-3", "To Do", "In Progress") in summary.status_changes
+    report = v002.report.read_text(encoding="utf-8")
+    assert "## New issues (1)" in report
+    assert 'FD-3: "Signed contracts archive" → "Archive of signed contracts"' in report
+    assert v002.record.exists()
+
+
+def test_unexported_changes_stop_the_pull_unless_merged(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    v001 = store.latest("digital-signature")
+    edit_by_hand(v001.gan, "FD-4", duration="5", complete="40")
+    with pytest.raises(UnexportedChangesError, match="FD-4: duration 1 → 5"):
+        pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    assert len(store.versions("digital-signature")) == 1
+
+    result = pull_stream("digital-signature", client=client, settings=settings, now=LATER, merge=True)
+    gan = read_gan(store.latest("digital-signature").gan)
+    assert (task(gan, "FD-4").get("duration"), task(gan, "FD-4").get("complete")) == ("5", "40")
+    assert "FD-4: duration 1 → 5" in result.summary.kept_changes
+
+
+def test_to_do_dates_stay_and_divergences_are_reported(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    fd4 = stream_example.by_key()["FD-4"]
+    fd4["fields"]["timeestimate"] = 3 * 8 * 3600
+    fd4["fields"]["duedate"] = "2026-11-02"
+    result = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    gan = read_gan(store.latest("digital-signature").gan)
+    assert (task(gan, "FD-4").get("start"), task(gan, "FD-4").get("duration")) == ("2026-10-22", "1")
+    assert ("FD-4", "Jira estimate 3 days, Gantt 1 days") in result.summary.divergences
+    assert ("FD-4", "Jira due date 2026-11-02, Gantt end 2026-10-22") in result.summary.divergences
+
+
+def test_colors_chosen_by_hand_stay(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", color="#123456")
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    gan = read_gan(store.latest("digital-signature").gan)
+    assert task(gan, "FD-3").get("color") == "#123456"
+
+
+def test_versions_and_rollback(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    target = rollback(store, "digital-signature", "v001", LATER)
+    assert target.label == "v003"
+    assert target.gan.read_bytes() == store.version("digital-signature", "v001").gan.read_bytes()
+    infos = list_versions(store, "digital-signature")
+    assert [(i.label, i.origin, i.source) for i in infos] == [
+        ("v001", "create", ""),
+        ("v002", "pull", "v001"),
+        ("v003", "rollback", "v001"),
+    ]
+    assert infos[1].baselines == ["Stream created", "Before pull 2026-10-29"]
+    assert infos[0].day == date(2026, 10, 22)
+
+
+def test_older_italian_columns_are_renamed_with_the_same_ids(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    path = store.latest("digital-signature").gan
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace('name="Jira ID"', 'name="Chiave Jira"').replace('name="Status"', 'name="Stato"'))
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    gan = read_gan(store.latest("digital-signature").gan)
+    names = {p.get("id"): p.get("name") for p in gan.project.iter("taskproperty") if p.get("type") == "custom"}
+    assert (names["tpc0"], names["tpc2"]) == ("Jira ID", "Status")
+    assert task(gan, "FD-3") is not None  # still matched through the renamed column

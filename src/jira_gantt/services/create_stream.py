@@ -10,13 +10,16 @@ from pathlib import Path
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, build_gan, validate
+from jira_gantt.gan.reader import parse_tree
 from jira_gantt.jira.client import JiraClient
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.stream import Perimeter, StreamDefinition
+from jira_gantt.models.version import Origin
 from jira_gantt.services.fetch import fetch_stream_issues
 from jira_gantt.services.plan import build_plan
 from jira_gantt.services.report import CreationSummary, render_creation_report
 from jira_gantt.services.streams import StreamError, StreamStore, slugify, write_new
+from jira_gantt.services.versions import record_for
 from jira_gantt.workdays import WorkCalendar
 
 
@@ -91,4 +94,13 @@ def create_stream(
     write_new(version.gan, document.to_bytes())
     write_new(version.snapshot, snapshot.model_dump_json(indent=2).encode("utf-8"))
     write_new(version.report, report.encode("utf-8"))
+    record = record_for(
+        parse_tree(document.tree),
+        slug=definition.slug,
+        version=version.number,
+        origin=Origin.CREATE,
+        now=now,
+        source=None,
+    )
+    write_new(version.record, record)
     return CreateStreamResult(definition, version.gan, version.snapshot, version.report, summary)

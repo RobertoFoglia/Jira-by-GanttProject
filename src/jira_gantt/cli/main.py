@@ -19,7 +19,9 @@ from jira_gantt.jira.token import delete_token, save_token
 from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
+from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.streams import StreamError, StreamStore
+from jira_gantt.services.versions import list_versions, rollback
 
 app = typer.Typer(help="Follows project streams between Jira and GanttProject.", no_args_is_help=True)
 token_app = typer.Typer(help="Personal Jira token, kept in the Keychain.", no_args_is_help=True)
@@ -191,6 +193,59 @@ def _edit(slug: str, edit: PerimeterEdit) -> None:
         definition = edit_perimeter(StreamStore(settings.streams_dir), slug, edit, clock.now())
     console.print(f"Perimeter of [bold]{slug}[/bold] updated: {definition.perimeter.describe()}")
     console.print("The changes reach the Gantt at the next `jira-gantt pull`.")
+
+
+# -- versions ----------------------------------------------------------------------------------------------
+
+
+@app.command("pull")
+def pull(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    merge: Annotated[
+        bool, typer.Option("--merge", help="Keep the planning changes not yet pushed to Jira and pull anyway.")
+    ] = False,
+) -> None:
+    """Adds a new version of the stream with the updates from Jira (the latest version is never touched)."""
+    settings = _settings()
+    with _errors(), open_client(settings) as client:
+        result = pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
+    s = result.summary
+    console.print(f"Stream [bold]{result.definition.name}[/bold]: {s.version} built on {s.previous}.")
+    console.print(f"  {result.gan.gan}")
+    console.print(
+        f"  new: {len(s.added)}, dates moved: {len(s.moved)}, status changes: {len(s.status_changes)}, "
+        f"renamed: {len(s.renamed)}, gone: {len(s.gone)}, Jira values not applied: {len(s.divergences)}"
+    )
+    console.print(f"  baseline: {s.baseline}")
+    console.print(f"  report: {result.gan.report}")
+
+
+@app.command("versions")
+def versions(slug: Annotated[str, typer.Argument(help="Stream identifier.")]) -> None:
+    """Lists the versions of a stream: date, origin, tasks, baselines and pushes to Jira."""
+    settings = _settings()
+    with _errors():
+        infos = list_versions(StreamStore(settings.streams_dir), slug)
+    for info in infos:
+        origin = f"{info.origin} of {info.source}" if info.source else info.origin
+        pushed = ", ".join(f"{at:%Y-%m-%d %H:%M}" for at in info.pushed) or "never"
+        console.print(
+            f"[bold]{info.label}[/bold] {info.day.isoformat()}  {origin:<16} tasks: {info.tasks:<4} pushed: {pushed}"
+        )
+        if info.baselines:
+            console.print(f"     baselines: {', '.join(info.baselines)}")
+
+
+@app.command("rollback")
+def rollback_version(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")],
+    version: Annotated[str, typer.Argument(help="Version to go back to, e.g. v003.")],
+) -> None:
+    """Adds a new version identical to an older one: nothing is deleted."""
+    settings = _settings()
+    with _errors():
+        target = rollback(StreamStore(settings.streams_dir), slug, version, clock.now())
+    console.print(f"{target.label} created as a copy of {version}: {target.gan}")
 
 
 def _keys(values: list[str] | None) -> list[str]:

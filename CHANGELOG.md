@@ -6,6 +6,11 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Pull from Jira** (`jira-gantt pull`): a new version built on the latest `.gan`, with a "Before pull" baseline;
+  tasks matched only by Jira ID; names, columns and the dates of started or closed issues follow Jira, to-do dates and
+  manual work stay; new issues added, gone ones marked; stops on planning changes not yet pushed unless `--merge`.
+  Report of what changed. `jira-gantt versions` and `jira-gantt rollback` (a new version copying an older one).
+- Reading of existing `.gan` files, also with the older Italian column names, which a pull renames.
 - Feature 1, **stream creation** (`jira-gantt stream create`): from a list of tickets or a JQL, Jira is read and the
   first `v001` version of the `.gan` is written, validated against `ganttproject-3.4.xsd`, with the Jira snapshot
   (`.export.json`) and the report (`.diff.md`). The start of tasks already started or closed is the date of the first

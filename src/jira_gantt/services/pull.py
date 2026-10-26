@@ -1,0 +1,475 @@
+"""Pull: a new version of the stream's `.gan` with the updates from Jira, without losing what was planned by hand.
+
+1. If the latest `.gan` has planning changes not written to Jira yet, the pull stops (push them first) unless a
+   merge is requested: then the `.gan` keeps them.
+2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD" baseline with its dates.
+3. Tasks and issues are matched only by "Jira ID"; names, labels and informational columns follow Jira.
+4. Dates follow Jira only for the facts: issues started, ready, released or discarded. To-do issues keep the dates of
+   the `.gan`, and Jira divergences go into the report.
+5. New issues of the perimeter are added under their story or epic; issues gone from it stay, marked.
+"""
+
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime
+
+from lxml import etree
+
+from jira_gantt.config import Settings
+from jira_gantt.gan import GanValidationError, columns, notes, validate
+from jira_gantt.gan.builder import DEFAULT_ROLE, GanDocument
+from jira_gantt.gan.colors import (
+    APPLICATION_COLORS,
+    GONE_FROM_JIRA,
+    NO_LONGER_IN_JIRA,
+    PALETTE,
+    REMOVED_FROM_PERIMETER,
+    BarStatus,
+    bar_status,
+    risk_reasons,
+)
+from jira_gantt.gan.reader import GanFile, GanTask, parse_tree, read_gan
+from jira_gantt.gan.render import TaskRenderer, add_dependency, set_custom, set_notes
+from jira_gantt.jira.client import JiraClient
+from jira_gantt.models.jira import STARTED_PHASES, JiraIssue
+from jira_gantt.models.snapshot import JiraSnapshot
+from jira_gantt.models.stream import StreamDefinition
+from jira_gantt.models.version import Origin
+from jira_gantt.services.fetch import JQL_BY_KEY, FetchResult, fetch_stream_issues
+from jira_gantt.services.plan import NO_EPIC_GROUP, Plan, PlanTask, build_plan
+from jira_gantt.services.report import render_template
+from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, write_new
+from jira_gantt.services.versions import PlanningChange, planning_base, planning_changes, planning_state, record_for
+from jira_gantt.workdays import WorkCalendar
+
+BEFORE_PULL = "Before pull {day}"
+_VERSION_LINE = re.compile(r"^Version: .*$", re.MULTILINE)
+
+
+class UnexportedChangesError(StreamError):
+    def __init__(self, changes: list[PlanningChange]) -> None:
+        self.changes = changes
+        listed = "; ".join(change.describe() for change in changes[:10])
+        more = f" (and {len(changes) - 10} more)" if len(changes) > 10 else ""
+        super().__init__(
+            f"the latest .gan has planning changes not written to Jira: {listed}{more}. "
+            "Run `jira-gantt push` first, or `jira-gantt pull --merge` to keep them in the new version"
+        )
+
+
+@dataclass
+class PullSummary:
+    stream_name: str
+    slug: str
+    version: str
+    previous: str
+    day: date
+    perimeter: str
+    baseline: str
+    total: int = 0
+    added: list[tuple[str, str]] = field(default_factory=list)
+    renamed: list[tuple[str, str, str]] = field(default_factory=list)
+    moved: list[tuple[str, str, str]] = field(default_factory=list)  # key, before, after
+    status_changes: list[tuple[str, str, str]] = field(default_factory=list)
+    gone: list[tuple[str, str]] = field(default_factory=list)
+    rekeyed: list[tuple[str, str]] = field(default_factory=list)
+    divergences: list[tuple[str, str]] = field(default_factory=list)
+    kept_changes: list[str] = field(default_factory=list)
+    red: list[tuple[str, str, str]] = field(default_factory=list)
+    at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class PullResult:
+    definition: StreamDefinition
+    gan: VersionFiles
+    summary: PullSummary
+
+
+def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datetime, merge: bool = False) -> PullResult:
+    store = StreamStore(settings.streams_dir)
+    definition = store.load(slug)
+    latest = store.latest(slug)
+    gan = read_gan(latest.gan)
+    unexported = planning_changes(planning_state(gan), planning_base(store, slug, latest, gan))
+    if unexported and not merge:
+        raise UnexportedChangesError(unexported)
+
+    today = now.date()
+    fetched = fetch_stream_issues(client, definition.perimeter, definition.workflow)
+    calendar = WorkCalendar()
+    start = max(definition.start_date or today, today)
+    plan = build_plan(fetched.issues, start, calendar, settings.hours_per_day)
+    version = store.next_version(slug, today)
+
+    summary = PullSummary(
+        stream_name=definition.name,
+        slug=slug,
+        version=version.label,
+        previous=latest.label,
+        day=today,
+        perimeter=definition.perimeter.describe(),
+        baseline="",
+        kept_changes=[change.describe() for change in unexported],
+        warnings=list(fetched.warnings),
+    )
+    updated = _Updater(gan.copy(), definition, fetched, plan, calendar, today, settings.jira_base_url, summary)
+    updated.apply(client, {(c.key, c.field) for c in unexported}, version.number)
+    document = GanDocument(updated.gan.tree)
+    errors = validate(document.tree)
+    if errors:
+        raise GanValidationError(errors)
+
+    snapshot = JiraSnapshot(
+        stream=slug,
+        version=version.number,
+        read_at=now,
+        jira_url=settings.jira_base_url,
+        perimeter=definition.perimeter,
+        story_points_field=fetched.field_ids.story_points,
+        epic_link_field=fetched.field_ids.epic_link,
+        seed_keys=fetched.seed_keys,
+        issues=list(fetched.issues.values()),
+    )
+    write_new(version.gan, document.to_bytes())
+    write_new(version.snapshot, snapshot.model_dump_json(indent=2).encode("utf-8"))
+    write_new(version.report, render_template("pull_report.md.j2", summary).encode("utf-8"))
+    write_new(
+        version.record,
+        record_for(
+            parse_tree(document.tree),
+            slug=slug,
+            version=version.number,
+            origin=Origin.PULL,
+            now=now,
+            source=latest.number,
+        ),
+    )
+    return PullResult(definition, version, summary)
+
+
+class _Updater:
+    def __init__(
+        self,
+        gan: GanFile,
+        definition: StreamDefinition,
+        fetched: FetchResult,
+        plan: Plan,
+        calendar: WorkCalendar,
+        today: date,
+        jira_url: str,
+        summary: PullSummary,
+    ) -> None:
+        self.gan = gan
+        self.definition = definition
+        self.issues = fetched.issues
+        self.plan = plan
+        self.planned = plan.by_key()
+        self.calendar = calendar
+        self.today = today
+        self.summary = summary
+        self.column_ids = _ensure_columns(gan)
+        self.renderer = TaskRenderer(
+            column_ids=self.column_ids,
+            issues=fetched.issues,
+            today=today,
+            calendar=calendar,
+            jira_url=jira_url,
+            slug=definition.slug,
+        )
+
+    def apply(self, client: JiraClient, kept: set[tuple[str, str]], version: int) -> None:
+        self.summary.baseline = _add_baseline(self.gan, BEFORE_PULL.format(day=self.today.isoformat()))
+        tasks_by_key = self.gan.by_key()
+        self._rekey(client, tasks_by_key)
+        tasks_by_key = self.gan.by_key()
+        for key, task in tasks_by_key.items():
+            if key in self.issues:
+                self._update(task, self.issues[key], self.planned[key], kept)
+            else:
+                self._mark_gone(client, task, key)
+        self._add_new(set(tasks_by_key))
+        _summarize(self.gan, self.calendar)
+        self._final_colors_and_notes()
+        _set_version_line(self.gan, version, self.today)
+        self.summary.total = len(self.gan.by_key())
+
+    # -- existing tasks --------------------------------------------------------------------------------
+
+    def _rekey(self, client: JiraClient, tasks_by_key: dict[str, GanTask]) -> None:
+        """An issue moved to another project changes key: Jira still answers to the old one."""
+        for old_key in [key for key in tasks_by_key if key not in self.issues]:
+            found = client.search(JQL_BY_KEY.format(keys=old_key), ["status"], lenient=True)
+            new_key = str(found[0]["key"]) if found else old_key
+            if new_key != old_key:
+                set_custom(tasks_by_key[old_key].element, self.column_ids[columns.KEY], new_key)
+                self.summary.rekeyed.append((old_key, new_key))
+
+    def _update(self, task: GanTask, issue: JiraIssue, planned: PlanTask, kept: set[tuple[str, str]]) -> None:
+        element = task.element
+        if task.name != issue.summary:
+            self.summary.renamed.append((issue.key, task.name, issue.summary))
+            element.set("name", issue.summary)
+        old_status = self.gan.value(task, columns.STATUS)
+        if old_status and old_status != issue.status:
+            self.summary.status_changes.append((issue.key, old_status, issue.status))
+        values = dict(self.renderer.custom_values(planned))
+        for name, _ in columns.JIRA_COLUMNS:
+            set_custom(element, self.column_ids[name], values.get(name, ""))
+
+        kept_dates = (issue.key, "start") in kept or (issue.key, "duration") in kept
+        if not task.is_summary and _facts_decide_dates(issue) and not kept_dates:
+            before = _span(task, self.calendar)
+            if (task.start, task.duration) != (planned.start, planned.duration) and planned.start is not None:
+                element.set("start", planned.start.isoformat())
+                element.set("duration", str(planned.duration))
+                self.summary.moved.append((issue.key, before, _span(task, self.calendar)))
+        elif not issue.is_done:
+            self._divergences(task, issue, planned)
+
+        if issue.is_done:
+            element.set("complete", "100")
+        elif (issue.key, "complete") not in kept:
+            element.set("complete", str(planned.complete))
+
+    def _divergences(self, task: GanTask, issue: JiraIssue, planned: PlanTask) -> None:
+        """Jira values the `.gan` does not follow for a to-do issue: reported, never applied."""
+        if task.is_summary:
+            return
+        if planned.jira_estimate_days and planned.jira_estimate_days != task.duration:
+            self.summary.divergences.append(
+                (issue.key, f"Jira estimate {planned.jira_estimate_days} days, Gantt {task.duration} days")
+            )
+        last_day = _last_day(task, self.calendar)
+        if issue.due_date and issue.due_date != last_day:
+            self.summary.divergences.append(
+                (issue.key, f"Jira due date {issue.due_date.isoformat()}, Gantt end {last_day.isoformat()}")
+            )
+
+    def _mark_gone(self, client: JiraClient, task: GanTask, key: str) -> None:
+        status = self.gan.value(task, columns.STATUS)
+        if status.lower().startswith(GONE_FROM_JIRA):
+            return
+        exists = bool(client.search(JQL_BY_KEY.format(keys=key), ["status"], lenient=True))
+        label = REMOVED_FROM_PERIMETER if exists else NO_LONGER_IN_JIRA
+        marked = f"{label} ({self.today.isoformat()})"
+        set_custom(task.element, self.column_ids[columns.STATUS], marked)
+        self.summary.gone.append((key, marked))
+
+    # -- new issues ------------------------------------------------------------------------------------
+
+    def _add_new(self, existing: set[str]) -> None:
+        parents = {id(child): parent for parent in self.plan.walk() for child in parent.children}
+        added: set[str] = set()
+        next_id = self.gan.next_id()
+        tasks_element = self.gan.project.find("tasks")
+        assert tasks_element is not None  # noqa: S101 - checked by the reader
+        elements = {key: task.element for key, task in self.gan.by_key().items()}
+        for planned in self.plan.walk():
+            key = planned.key
+            if key is None or key in existing or key in added:
+                continue
+            target = self._target(parents.get(id(planned)), elements, tasks_element)
+            next_id = self._write(target, planned, next_id, elements, added, existing)
+        self._links(elements, added)
+        self._allocations(elements, added)
+
+    def _target(
+        self, parent: PlanTask | None, elements: dict[str, etree._Element], tasks_element: etree._Element
+    ) -> etree._Element:
+        if parent is None:
+            return tasks_element
+        if parent.key:
+            return elements.get(parent.key, tasks_element)
+        group = next((t.element for t in self.gan.roots if t.name == parent.name and not self.gan.key_of(t)), None)
+        if group is not None:
+            return group
+        element = etree.SubElement(
+            tasks_element, "task", id=str(self.gan.next_id()), name=NO_EPIC_GROUP, meeting="false",
+            start=(parent.start or self.today).isoformat(), duration=str(parent.duration), complete="0", expand="true",
+        )  # fmt: skip
+        element.set("color", PALETTE[BarStatus.OUTSIDE_JIRA])
+        self.gan = parse_tree(self.gan.tree)
+        return element
+
+    def _write(
+        self,
+        parent: etree._Element,
+        planned: PlanTask,
+        next_id: int,
+        elements: dict[str, etree._Element],
+        added: set[str],
+        existing: set[str],
+    ) -> int:
+        next_id = max(next_id, self.gan.next_id())
+        element = self.renderer.write(parent, planned, next_id, [])
+        if planned.key:
+            elements[planned.key] = element
+            added.add(planned.key)
+            self.summary.added.append((planned.key, planned.name))
+        next_id += 1
+        for child in planned.children:
+            if child.key is None or (child.key not in existing and child.key not in added):
+                next_id = self._write(element, child, next_id, elements, added, existing)
+        self.gan = parse_tree(self.gan.tree)
+        return next_id
+
+    def _links(self, elements: dict[str, etree._Element], added: set[str]) -> None:
+        for link in self.plan.report.links:
+            if (link.before in added or link.after in added) and link.before in elements and link.after in elements:
+                add_dependency(elements[link.before], int(elements[link.after].get("id", "0")))
+
+    def _allocations(self, elements: dict[str, etree._Element], added: set[str]) -> None:
+        project = self.gan.project
+        resources = project.find("resources")
+        allocations = project.find("allocations")
+        if resources is None or allocations is None:
+            return
+        by_name = {r.get("name"): r.get("id", "") for r in resources.findall("resource")}
+        for key in added:
+            planned = self.planned[key]
+            assignee = planned.issue.assignee if planned.issue else None
+            if planned.is_summary or not assignee:
+                continue
+            if assignee not in by_name:
+                new_id = str(max((int(i) for i in by_name.values() if i.isdigit()), default=-1) + 1)
+                etree.SubElement(
+                    resources, "resource", id=new_id, name=assignee, function=DEFAULT_ROLE, contacts="", phone=""
+                )
+                by_name[assignee] = new_id
+            etree.SubElement(
+                allocations,
+                "allocation",
+                attrib={
+                    "task-id": elements[key].get("id", "0"),
+                    "resource-id": by_name[assignee],
+                    "function": DEFAULT_ROLE,
+                    "responsible": "true",
+                    "load": "100.0",
+                },
+            )
+
+    # -- colors, notes ---------------------------------------------------------------------------------
+
+    def _final_colors_and_notes(self) -> None:
+        """Colors and the application part of the notes, from the final dates; colors chosen by hand stay."""
+        self.gan = parse_tree(self.gan.tree)
+        for key, task in self.gan.by_key().items():
+            issue = self.issues.get(key)
+            proxy = PlanTask(
+                name=task.name,
+                issue=issue,
+                start=task.start,
+                duration=task.duration,
+                estimate_source=self.planned[key].estimate_source if key in self.planned else "",
+            )
+            if task.color.lower() in APPLICATION_COLORS or not task.color:
+                task.element.set("color", self.renderer.color(proxy))
+            note = task.note
+            set_notes(task.element, notes.compose(note.user_text, self.renderer.app_notes(proxy)))
+            if issue is None:
+                continue
+            status = bar_status(proxy, self.issues, self.today, self.calendar)
+            if status in (BarStatus.BLOCKED, BarStatus.LATE):
+                self.summary.red.append((status.value, key, issue.summary))
+            if reasons := risk_reasons(proxy, self.today, self.calendar):
+                self.summary.at_risk.append((key, issue.summary, reasons))
+
+
+def _facts_decide_dates(issue: JiraIssue) -> bool:
+    """Started, ready, released or discarded issues are placed by Jira's history, not by planning."""
+    return issue.is_done or (issue.started_at is not None and issue.current_phase in STARTED_PHASES)
+
+
+def _ensure_columns(gan: GanFile) -> dict[str, str]:
+    """Column ids by canonical name. Columns with an older name are renamed (same id); missing ones are added."""
+    properties = gan.project.find("tasks/taskproperties")
+    assert properties is not None  # noqa: S101 - the reader requires <tasks>
+    ids = dict(gan.column_ids)
+    custom = [p for p in properties.findall("taskproperty") if p.get("type") == "custom"]
+    for prop in custom:
+        name = next((n for n, column_id in ids.items() if column_id == prop.get("id")), None)
+        if name is not None and prop.get("name") != name:
+            prop.set("name", name)
+            for field_element in gan.project.iter("field"):
+                if field_element.get("id") == prop.get("id"):
+                    field_element.set("name", name)
+    used = {int(i[3:]) for p in properties.findall("taskproperty") if (i := p.get("id", "")).startswith("tpc")}
+    for name, value_type in columns.JIRA_COLUMNS:
+        if name not in ids:
+            number = max(used, default=-1) + 1
+            used.add(number)
+            ids[name] = f"tpc{number}"
+            etree.SubElement(properties, "taskproperty", id=ids[name], name=name, type="custom", valuetype=value_type)
+    gan.column_ids = ids
+    return ids
+
+
+def _add_baseline(gan: GanFile, name: str) -> str:
+    """A baseline with the current dates of every task; a second one on the same day gets a suffix."""
+    existing = set(gan.baselines())
+    unique, n = name, 2
+    while unique in existing:
+        unique, n = f"{name} ({n})", n + 1
+    previous = gan.project.find("previous")
+    if previous is None:
+        previous = etree.Element("previous")
+        roles = gan.project.find("roles")
+        if roles is not None:
+            roles.addprevious(previous)
+        else:
+            gan.project.append(previous)
+    baseline = etree.SubElement(previous, "previous-tasks", attrib={"name": unique})
+    for task in gan.tasks():
+        etree.SubElement(
+            baseline,
+            "previous-task",
+            attrib={
+                "id": str(task.id),
+                "start": task.start.isoformat(),
+                "duration": str(task.duration),
+                "meeting": task.element.get("meeting", "false"),
+                "super": "true" if task.is_summary else "false",
+            },
+        )
+    return unique
+
+
+def _summarize(gan: GanFile, calendar: WorkCalendar) -> None:
+    """Summary tasks span their children, as GanttProject computes them."""
+    fresh = parse_tree(gan.tree)
+
+    def visit(task: GanTask) -> tuple[date, date, int, int]:
+        end = calendar.add(task.start, task.duration)
+        if not task.children:
+            return task.start, end, task.complete, max(task.duration, 1)
+        spans = [visit(child) for child in task.children]
+        start, end = min(s[0] for s in spans), max(s[1] for s in spans)
+        weight = sum(s[3] for s in spans)
+        complete = round(sum(s[2] * s[3] for s in spans) / weight)
+        duration = calendar.count(start, end)
+        task.element.set("start", start.isoformat())
+        task.element.set("duration", str(duration))
+        task.element.set("complete", str(complete))
+        return start, end, complete, max(duration, 1)
+
+    for root in fresh.roots:
+        visit(root)
+
+
+def _set_version_line(gan: GanFile, version: int, today: date) -> None:
+    description = gan.project.find("description")
+    line = f"Version: v{version:03d} of {today.isoformat()}"
+    if description is None:
+        return
+    text = description.text or ""
+    description.text = etree.CDATA(_VERSION_LINE.sub(line, text) if _VERSION_LINE.search(text) else f"{text}\n{line}")
+
+
+def _last_day(task: GanTask, calendar: WorkCalendar) -> date:
+    return calendar.previous_workday(calendar.add(task.start, task.duration)) if task.duration > 0 else task.start
+
+
+def _span(task: GanTask, calendar: WorkCalendar) -> str:
+    return f"{task.start.isoformat()} → {_last_day(task, calendar).isoformat()}"
