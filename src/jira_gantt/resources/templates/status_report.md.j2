@@ -1,6 +1,6 @@
 # {{ s.stream_name }} — status of {{ s.day.isoformat() }} (week {{ s.week }})
 
-From {{ s.version }} of stream `{{ s.slug }}`, compared with the baseline "{{ s.baseline }}".
+From {{ s.version }} of stream `{{ s.slug }}`{% if s.snapshot_at %} (Jira data read on {{ s.snapshot_at }}){% endif %}, compared with the baseline "{{ s.baseline }}".
 
 | Issues | Ready | In progress | To do |
 |---|---|---|---|

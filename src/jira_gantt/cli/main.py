@@ -3,11 +3,13 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import date
+from pathlib import Path
 from typing import Annotated
 
 import typer
 from pydantic import ValidationError
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from jira_gantt import __version__, clock
@@ -25,6 +27,8 @@ from jira_gantt.services.push import apply_push, preview_push
 from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.versions import list_versions, rollback
+
+SHOWN = 15  # issues listed per section in the terminal; the report has them all
 
 app = typer.Typer(help="Follows project streams between Jira and GanttProject.", no_args_is_help=True)
 token_app = typer.Typer(help="Personal Jira token, kept in the Keychain.", no_args_is_help=True)
@@ -130,8 +134,9 @@ def stream_create(
     console.print(f"Stream [bold]{result.definition.name}[/bold] ({result.definition.slug}) created.")
     console.print(f"  {summary.version}: {result.gan}")
     console.print(f"  issues: {summary.total} ({summary.done} closed), to estimate: {len(summary.to_estimate)}")
-    console.print(f"  report: {result.report}")
+    _latest(result.latest, result.latest_warning)
     console.print(f"problems: {summary.problems}")
+    _attention(summary.attention, summary.at_risk, result.latest_report)
 
 
 @stream_app.command("show")
@@ -220,20 +225,26 @@ def pull(
         f"renamed: {len(s.renamed)}, gone: {len(s.gone)}, Jira values not applied: {len(s.divergences)}"
     )
     console.print(f"  baseline: {s.baseline}")
-    console.print(f"  report: {result.gan.report}")
+    _latest(result.latest, result.latest_warning)
+    _attention(s.red, s.at_risk, result.latest_report)
 
 
 @app.command("push")
 def push(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     apply: Annotated[bool, typer.Option("--apply", help="Write to Jira after the preview and a confirmation.")] = False,
-    yes: Annotated[bool, typer.Option("--yes", help="With --apply: do not ask for confirmation.")] = False,
+    yes: Annotated[
+        bool,
+        typer.Option(
+            "--yes", help="With --apply: do not ask for confirmation, unless issues are blocked, late or at risk."
+        ),
+    ] = False,
 ) -> None:
     """Writes the planning of the latest .gan to Jira: preview first, then --apply. Due dates, Target start/end,
     Start Date and remaining estimate only."""
     settings = _settings()
     with _errors(), open_client(settings) as client:
-        preview = preview_push(slug, client=client, settings=settings)
+        preview = preview_push(slug, client=client, settings=settings, today=clock.now().date())
         table = Table(title=f"Push of {slug} {preview.version.label} to Jira")
         for column in ("Issue", "Field", "On Jira", "From the Gantt", "Note"):
             table.add_column(column)
@@ -244,19 +255,26 @@ def push(
         console.print(f"issues to update: {len(preview.issues)}; not touched: {len(preview.skipped)}")
         if preview.missing_fields:
             console.print(f"fields missing on this Jira, not written: {', '.join(preview.missing_fields)}")
+        _attention(preview.attention.red, preview.attention.at_risk, preview.report)
         if not preview.issues:
             console.print("Nothing to write: Jira already has the planning of the .gan.")
             return
         if not apply:
             console.print("Preview only: nothing written. Run again with --apply to write to Jira.")
             return
-        if not yes and not typer.confirm(f"Write {len(preview.issues)} issues to Jira?"):
+        points = len(preview.attention.red) + len(preview.attention.at_risk)
+        question = f"Write {len(preview.issues)} issues to Jira?"
+        if points:  # always the user's decision, even with --yes
+            question = f"{points} points of attention listed above. Push anyway? {question}"
+        if (points or not yes) and not typer.confirm(question, default=False):
             console.print("Nothing written.")
             raise typer.Exit(1)
         result = apply_push(preview, client=client, settings=settings, now=clock.now())
-    console.print(f"Written: {len(result.written)}; failed: {len(result.failed)}. Log: {result.log}")
+    console.print(f"Written: {len(result.written)}; failed: {len(result.failed)}.")
     for key, error in result.failed:
         console.print(f"  [red]{key}[/red]: {error}")
+    console.print(f"[bold]Check the push log:[/bold] {result.latest_log}")
+    console.print(f"  kept in the history: {result.log}")
     if result.failed:
         raise typer.Exit(1)
 
@@ -273,12 +291,14 @@ def status(
     with _errors():
         result = status_report(slug, settings=settings, now=clock.now(), baseline=baseline)
     s = result.summary
-    console.print(f'[bold]{s.stream_name}[/bold] {s.version}, week {s.week}, compared with "{s.baseline}"')
+    read = f" (Jira read on {s.snapshot_at})" if s.snapshot_at else ""
+    console.print(f'[bold]{s.stream_name}[/bold] {s.version}{read}, week {s.week}, compared with "{s.baseline}"')
     console.print(
         f"  ready this week: {len(s.ready_this_week)}, slipped: {len(s.slipped)}, blocked or late: {len(s.blocked)}, "
         f"suspended: {len(s.suspended)}, at risk: {len(s.at_risk)}, ending soon: {len(s.upcoming)}"
     )
-    console.print(f"  report: {result.path}")
+    console.print(f"[bold]Check the report:[/bold] {result.latest}")
+    console.print(f"  kept in the history: {result.path}")
 
 
 @app.command("versions")
@@ -305,8 +325,40 @@ def rollback_version(
     """Adds a new version identical to an older one: nothing is deleted."""
     settings = _settings()
     with _errors():
-        target = rollback(StreamStore(settings.streams_dir), slug, version, clock.now())
-    console.print(f"{target.label} created as a copy of {version}: {target.gan}")
+        result = rollback(StreamStore(settings.streams_dir), slug, version, clock.now())
+    console.print(f"{result.version.label} created as a copy of {version}: {result.version.gan}")
+    _latest(result.latest, result.latest_warning)
+
+
+def _latest(link: Path, warning: str | None) -> None:
+    if warning:
+        console.print(f"  [yellow]warning:[/yellow] {warning}")
+    else:
+        console.print(f"  open in GanttProject: {link} (reopen it after every pull)")
+
+
+def _attention(red: list[tuple[str, str, str]], at_risk: list[tuple[str, str, list[str]]], report: Path | None) -> None:
+    """The issues to check and those at risk, then the report that explains them."""
+    console.print()
+    if red:
+        console.print(f"[bold red]To check: blocked or late ({len(red)})[/bold red]")
+        for status, key, name in red[:SHOWN]:
+            console.print(f"  [red]{status}[/red]  {key} — {escape(name)}")
+        _more(len(red))
+    if at_risk:
+        console.print(f"[bold yellow]At risk ({len(at_risk)})[/bold yellow]")
+        for key, name, reasons in at_risk[:SHOWN]:
+            console.print(f"  {key} — {escape(name)}: [yellow]{escape('; '.join(reasons))}[/yellow]")
+        _more(len(at_risk))
+    if not red and not at_risk:
+        console.print("[green]No issue blocked, late or at risk.[/green]")
+    if report is not None:
+        console.print(f"[bold]Check the report:[/bold] {report}")
+
+
+def _more(count: int) -> None:
+    if count > SHOWN:
+        console.print(f"  … and {count - SHOWN} more, listed in the report")
 
 
 def _keys(values: list[str] | None) -> list[str]:

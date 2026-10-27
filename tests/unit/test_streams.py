@@ -44,6 +44,43 @@ def test_versions_are_numbered_progressively(store: StreamStore) -> None:
     )
 
 
+def test_versions_of_the_older_layout_move_into_history(store: StreamStore) -> None:
+    folder = store.directory("digital-signature")
+    folder.mkdir(parents=True)
+    for suffix in (".gan", ".export.json", ".plan.json", ".diff.md"):
+        (folder / f"digital-signature-v001-2026-10-22{suffix}").write_text(suffix)
+    (folder / "digital-signature-latest.gan").symlink_to("digital-signature-v001-2026-10-22.gan")
+    assert [v.label for v in store.versions("digital-signature")] == ["v001"]
+
+    new = store.next_version("digital-signature", date(2026, 10, 29))
+    assert new.gan.parent == store.history("digital-signature")
+    write_new(new.gan, b"v002")
+    write_new(new.report, b"report v002")
+    assert store.publish_latest("digital-signature", new) is None
+
+    history = sorted(p.name for p in store.history("digital-signature").iterdir())
+    assert len(history) == 6 and all(name.startswith("digital-signature-v00") for name in history)
+    assert sorted(p.name for p in folder.iterdir()) == [
+        "digital-signature-latest.diff.md",
+        "digital-signature-latest.gan",
+        "history",
+    ]
+    assert (folder / "digital-signature-latest.gan").read_bytes() == b"v002"
+    assert (folder / "digital-signature-latest.diff.md").read_bytes() == b"report v002"
+    assert [v.label for v in store.versions("digital-signature")] == ["v001", "v002"]
+
+
+def test_latest_gan_that_is_a_regular_file_is_left_alone(store: StreamStore) -> None:
+    folder = store.directory("digital-signature")
+    folder.mkdir(parents=True)
+    (folder / "digital-signature-latest.gan").write_text("edited by hand")
+    version = store.next_version("digital-signature", date(2026, 10, 22))
+    write_new(version.gan, b"v001")
+    warning = store.publish_latest("digital-signature", version)
+    assert warning is not None and "regular file" in warning
+    assert (folder / "digital-signature-latest.gan").read_text() == "edited by hand"
+
+
 def test_definition_round_trip_and_no_duplicates(store: StreamStore) -> None:
     store.create_directory(definition(description="Online contracts", start_date=date(2026, 11, 2)))
     loaded = store.load("digital-signature")

@@ -39,6 +39,9 @@ class CreateStreamResult:
     snapshot: Path
     report: Path
     summary: CreationSummary
+    latest: Path
+    latest_report: Path
+    latest_warning: str | None = None
 
 
 def create_stream(
@@ -105,4 +108,14 @@ def create_stream(
         source=None,
     )
     write_new(version.record, record)
-    return CreateStreamResult(definition, version.gan, version.snapshot, version.report, summary)
+    warning = store.publish_latest(definition.slug, version)
+    return CreateStreamResult(
+        definition,
+        version.gan,
+        version.snapshot,
+        version.report,
+        summary,
+        store.latest_link(definition.slug),
+        store.latest_report(definition.slug),
+        warning,
+    )

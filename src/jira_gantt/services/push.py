@@ -19,6 +19,7 @@
 
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from pathlib import Path
 from typing import Any
 
 from jira_gantt.config import Settings
@@ -33,6 +34,7 @@ from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.version import PushRecord
 from jira_gantt.services.fetch import BATCH, JQL_BY_KEY
 from jira_gantt.services.plan import EstimateSource
+from jira_gantt.services.status_report import Attention, attention
 from jira_gantt.services.streams import StreamStore, VersionFiles, write_new
 from jira_gantt.services.versions import planning_base, planning_state
 from jira_gantt.workdays import WorkCalendar
@@ -56,6 +58,8 @@ class PushPreview:
     updates: dict[str, PlanningUpdate] = field(default_factory=dict)
     skipped: list[tuple[str, str]] = field(default_factory=list)
     missing_fields: list[str] = field(default_factory=list)
+    attention: Attention = field(default_factory=Attention)
+    report: Path | None = None  # the report of the latest version, to check before writing
 
     @property
     def issues(self) -> list[str]:
@@ -67,16 +71,25 @@ class PushResult:
     log: str
     written: list[str]
     failed: list[tuple[str, str]]
+    latest_log: str = ""  # copy of the log in the stream folder, the one to read
 
 
-def preview_push(slug: str, *, client: JiraClient, settings: Settings) -> PushPreview:
+def preview_push(slug: str, *, client: JiraClient, settings: Settings, today: date | None = None) -> PushPreview:
+    """`today` decides what is late or at risk (by default the date of the version)."""
     store = StreamStore(settings.streams_dir)
     definition = store.load(slug)
     version = store.latest(slug)
     gan = read_gan(version.gan)
     ids = resolve_field_ids(client.fields())
     fields = PlanningFields(target_start=ids.target_start, target_end=ids.target_end, start_date=ids.start_date)
-    preview = PushPreview(slug, version, fields)
+    report = store.latest_report(slug)
+    preview = PushPreview(
+        slug,
+        version,
+        fields,
+        attention=attention(version, today or version.day),
+        report=report if report.exists() else version.report,
+    )
     preview.missing_fields = [
         name
         for name, field_id in (
@@ -134,11 +147,13 @@ def apply_push(preview: PushPreview, *, client: JiraClient, settings: Settings, 
             state[key] = base[key]
         else:
             state.pop(key, None)
+    store.move_to_history(preview.slug)
     log_path, record_path = store.next_push_files(preview.slug, now.date(), preview.version.number)
     record = PushRecord(stream=preview.slug, version=preview.version.number, pushed_at=now, tasks=state)
     write_new(record_path, record.model_dump_json(indent=2).encode("utf-8"))
     write_new(log_path, _log(preview, now, written, failed).encode("utf-8"))
-    return PushResult(str(log_path), written, failed)
+    latest = store.publish_copy(preview.slug, log_path, "push")
+    return PushResult(str(log_path), written, failed, str(latest))
 
 
 def _current(client: JiraClient, keys: list[str], ids: FieldIds) -> dict[str, dict[str, Any]]:

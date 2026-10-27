@@ -1,4 +1,5 @@
 from datetime import date, datetime
+from pathlib import Path
 
 import pytest
 
@@ -68,7 +69,9 @@ def test_apply_writes_only_planning_fields_and_lets_the_next_pull_go(
         }
     }
     assert "push-2026-10-23-v001.md" in result.log
-    log = (store.directory("digital-signature") / "push-2026-10-23-v001.md").read_text()
+    log = (store.history("digital-signature") / "push-2026-10-23-v001.md").read_text()
+    assert Path(result.latest_log).read_text() == log  # the copy to read, in the stream folder
+    assert Path(result.latest_log).parent == store.directory("digital-signature")
     assert "| FD-4 | Remaining estimate | - | 16h |  |" in log
     # Jira now has the planning of the .gan: nothing left to write, and the pull does not stop
     assert preview_push("digital-signature", client=client, settings=settings).issues == []

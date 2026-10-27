@@ -9,8 +9,8 @@ From the latest version of the `.gan` and the Jira snapshot it was built with:
 
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
-from pathlib import Path
 
+from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
 from jira_gantt.gan import columns
 from jira_gantt.gan.builder import CREATION_BASELINE, week_baseline
@@ -20,7 +20,7 @@ from jira_gantt.models.jira import JiraIssue, Phase
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.services.report import render_template
-from jira_gantt.services.streams import StreamError, StreamStore, write_new
+from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, write_new
 from jira_gantt.workdays import WorkCalendar
 
 UPCOMING_WORKDAYS = 10
@@ -34,6 +34,7 @@ class StatusSummary:
     day: date
     week: str
     baseline: str
+    snapshot_at: str = ""  # when Jira was read for this version, "YYYY-MM-DD HH:MM" (Rome time)
     total: int = 0
     ready: int = 0
     in_progress: int = 0
@@ -47,10 +48,19 @@ class StatusSummary:
     upcoming: list[tuple[str, str, str]] = field(default_factory=list)
 
 
+@dataclass
+class Attention:
+    """What to check in a version: blocked or late issues and issues at risk, with the reasons."""
+
+    red: list[tuple[str, str, str]] = field(default_factory=list)  # status, key, name
+    at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # key, name, reasons
+
+
 @dataclass(frozen=True)
 class StatusResult:
     path: str
     summary: StatusSummary
+    latest: str = ""  # copy of the report in the stream folder, the one to read
 
 
 def status_report(slug: str, *, settings: Settings, now: datetime, baseline: str | None = None) -> StatusResult:
@@ -58,7 +68,8 @@ def status_report(slug: str, *, settings: Settings, now: datetime, baseline: str
     definition = store.load(slug)
     version = store.latest(slug)
     gan = read_gan(version.gan)
-    issues = _issues(version.snapshot.read_bytes()) if version.snapshot.exists() else {}
+    snapshot = JiraSnapshot.model_validate_json(version.snapshot.read_bytes()) if version.snapshot.exists() else None
+    issues = {issue.key: issue for issue in snapshot.issues} if snapshot else {}
     today = now.date()
     calendar = WorkCalendar()
     reference = baseline or _default_baseline(gan, today)
@@ -72,11 +83,13 @@ def status_report(slug: str, *, settings: Settings, now: datetime, baseline: str
         day=today,
         week=week_baseline(today).removeprefix("Week "),
         baseline=reference,
+        snapshot_at=f"{snapshot.read_at.astimezone(ROME):%Y-%m-%d %H:%M}" if snapshot else "",
     )
     _collect(summary, gan, issues, gan.baseline(reference), today, calendar)
-    path = _next_path(store, slug, today)
+    store.move_to_history(slug)
+    path = store.next_status_report(slug, today)
     write_new(path, render_template("status_report.md.j2", summary).encode("utf-8"))
-    return StatusResult(str(path), summary)
+    return StatusResult(str(path), summary, str(store.publish_copy(slug, path, "status")))
 
 
 def _collect(
@@ -110,19 +123,48 @@ def _collect(
                 days = calendar.count(min(before, end), max(before, end))
                 row = (key, task.name, _last(before, calendar), _last(end, calendar), days)
                 (summary.slipped if end > before else summary.pulled_in).append(row)
-        proxy = PlanTask(name=task.name, issue=issue, start=task.start, duration=task.duration)
-        status = bar_status(proxy, issues, today, calendar)
+        status, reasons = _check(gan, task, issue, issues, today, calendar)
         if status in (BarStatus.BLOCKED, BarStatus.LATE):
             summary.blocked.append((status.value, key, task.name))
         if issue.current_phase is Phase.SUSPENDED:
             since = issue.suspensions[-1].start.isoformat() if issue.suspensions else ""
             summary.suspended.append((key, f"{task.name} (since {since})" if since else task.name))
-        if reasons := risk_reasons(_with_source(proxy, gan, task), today, calendar):
+        if reasons:
             summary.at_risk.append((key, task.name, reasons))
         if not issue.is_done and today <= end <= horizon:
             summary.upcoming.append((key, task.name, _last(end, calendar)))
     summary.slipped.sort(key=lambda row: -row[4])
     summary.upcoming.sort(key=lambda row: row[2])
+
+
+def attention(version: VersionFiles, today: date) -> Attention:
+    """Blocked, late and at-risk issues of a version, from its `.gan` and its Jira snapshot."""
+    found = Attention()
+    if not version.snapshot.exists():
+        return found
+    gan = read_gan(version.gan)
+    issues = _issues(version.snapshot.read_bytes())
+    calendar = WorkCalendar()
+    for key, task in gan.by_key().items():
+        issue = issues.get(key)
+        if issue is None:
+            continue
+        status, reasons = _check(gan, task, issue, issues, today, calendar)
+        if status in (BarStatus.BLOCKED, BarStatus.LATE):
+            found.red.append((status.value, key, task.name))
+        if reasons:
+            found.at_risk.append((key, task.name, reasons))
+    found.red.sort(key=lambda row: row[0] != BarStatus.BLOCKED.value)  # blocked first, then late
+    return found
+
+
+def _check(
+    gan: GanFile, task: GanTask, issue: JiraIssue, issues: dict[str, JiraIssue], today: date, calendar: WorkCalendar
+) -> tuple[BarStatus, list[str]]:
+    """Bar status and at-risk reasons of a task, as the colors and notes of the `.gan` compute them."""
+    proxy = PlanTask(name=task.name, issue=issue, start=task.start, duration=task.duration)
+    status = bar_status(proxy, issues, today, calendar)
+    return status, risk_reasons(_with_source(proxy, gan, task), today, calendar)
 
 
 def _with_source(proxy: PlanTask, gan: GanFile, task: GanTask) -> PlanTask:
@@ -144,13 +186,3 @@ def _issues(snapshot: bytes) -> dict[str, JiraIssue]:
 
 def _last(end: date, calendar: WorkCalendar) -> str:
     return calendar.previous_workday(end).isoformat()
-
-
-def _next_path(store: StreamStore, slug: str, day: date) -> Path:
-    directory = store.directory(slug)
-    n = 1
-    while True:
-        path = directory / f"status-{day.isoformat()}{'' if n == 1 else f'-{n}'}.md"
-        if not path.exists():
-            return path
-        n += 1

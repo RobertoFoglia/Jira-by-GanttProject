@@ -34,15 +34,25 @@ def test_create_stream_from_tickets(settings: Settings, stream_example: FakeJira
     assert result.exit_code == 0, result.output
     assert "v001" in result.output
     assert "problems: 0" in result.output
-    folder = stream_dir(settings)
+    assert sorted(p.name for p in stream_dir(settings).iterdir()) == [
+        "digital-signature-latest.diff.md",
+        "digital-signature-latest.gan",
+        "history",
+        "stream.toml",
+    ]
+    folder = stream_dir(settings) / "history"
     assert sorted(p.name for p in folder.iterdir()) == [
         "digital-signature-v001-2026-10-22.diff.md",
         "digital-signature-v001-2026-10-22.export.json",
         "digital-signature-v001-2026-10-22.gan",
         "digital-signature-v001-2026-10-22.plan.json",
-        "stream.toml",
     ]
     gan = folder / "digital-signature-v001-2026-10-22.gan"
+    latest = stream_dir(settings) / "digital-signature-latest.gan"
+    assert latest.is_symlink() and latest.resolve() == gan.resolve()
+    assert (stream_dir(settings) / "digital-signature-latest.diff.md").read_bytes() == (
+        folder / "digital-signature-v001-2026-10-22.diff.md"
+    ).read_bytes()
     assert validate(etree.parse(str(gan))) == []
     assert gan.read_text(encoding="utf-8") == snapshot
     report = (folder / "digital-signature-v001-2026-10-22.diff.md").read_text(encoding="utf-8")
@@ -56,7 +66,9 @@ def test_create_stream_from_tickets(settings: Settings, stream_example: FakeJira
 @pytest.mark.usefixtures("with_token")
 def test_no_file_contains_the_token(settings: Settings, stream_example: FakeJira) -> None:
     runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"])
-    for path in stream_dir(settings).iterdir():
+    for path in stream_dir(settings).rglob("*"):
+        if path.is_dir():
+            continue
         assert TOKEN not in path.read_text(encoding="utf-8"), path.name
 
 
@@ -89,7 +101,7 @@ def test_existing_stream_is_not_recreated(settings: Settings, stream_example: Fa
     again = runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"])
     assert again.exit_code == 1
     assert "already exists" in again.output
-    assert len(list(stream_dir(settings).glob("*.gan"))) == 1
+    assert len(list((stream_dir(settings) / "history").glob("*.gan"))) == 1
 
 
 @pytest.mark.usefixtures("with_token")
@@ -165,6 +177,12 @@ def test_pull_versions_and_rollback_commands(settings: Settings, stream_example:
     assert pulled.exit_code == 0, pulled.output
     assert "v002 built on v001" in pulled.output
     assert "baseline: Before pull 2026-10-22" in pulled.output
+    assert "At risk (1)" in pulled.output
+    assert "Check the report:" in pulled.output and "digital-signature-latest.diff.md" in pulled.output
+    latest = stream_dir(settings) / "digital-signature-latest.diff.md"
+    assert (
+        latest.read_bytes() == (stream_dir(settings) / "history/digital-signature-v002-2026-10-22.diff.md").read_bytes()
+    )
     rolled = runner.invoke(app, ["rollback", "digital-signature", "v001"])
     assert "v003 created as a copy of v001" in rolled.output
     listed = runner.invoke(app, ["versions", "digital-signature"])
@@ -180,13 +198,22 @@ def test_push_command_previews_then_applies(settings: Settings, stream_example: 
     preview = runner.invoke(app, ["push", "digital-signature"])
     assert preview.exit_code == 0, preview.output
     assert "Preview only: nothing written" in preview.output
+    assert "At risk (1)" in preview.output
+    assert "FD-4 — Notifications & alerts <email>: to estimate" in preview.output
+    assert "Check the report:" in preview.output
+    assert "digital-signature-latest.diff.md" in preview.output
     assert stream_example.writes == []
     refused = runner.invoke(app, ["push", "digital-signature", "--apply"], input="n\n")
     assert refused.exit_code == 1
     assert stream_example.writes == []
-    applied = runner.invoke(app, ["push", "digital-signature", "--apply", "--yes"])
+    asked = runner.invoke(app, ["push", "digital-signature", "--apply", "--yes"], input="n\n")
+    assert "points of attention listed above. Push anyway?" in asked.output  # --yes does not skip them
+    assert asked.exit_code == 1
+    assert stream_example.writes == []
+    applied = runner.invoke(app, ["push", "digital-signature", "--apply", "--yes"], input="y\n")
     assert applied.exit_code == 0, applied.output
     assert "failed: 0" in applied.output
+    assert "Check the push log:" in applied.output
     assert stream_example.writes
     listed = runner.invoke(app, ["versions", "digital-signature"])
     assert "pushed: never" not in listed.output

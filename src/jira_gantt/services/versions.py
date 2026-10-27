@@ -5,6 +5,7 @@ A rollback never deletes anything: it adds a new version identical to an older o
 
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 
 from jira_gantt.gan.assignment import assignee_of
 from jira_gantt.gan.builder import CREATION_BASELINE
@@ -114,7 +115,14 @@ def list_versions(store: StreamStore, slug: str) -> list[VersionInfo]:
     return infos
 
 
-def rollback(store: StreamStore, slug: str, label: str, now: datetime) -> VersionFiles:
+@dataclass(frozen=True)
+class RollbackResult:
+    version: VersionFiles
+    latest: Path
+    latest_warning: str | None = None
+
+
+def rollback(store: StreamStore, slug: str, label: str, now: datetime) -> RollbackResult:
     """Adds a new version identical to an older one; nothing is deleted."""
     source = store.version(slug, label)
     target = store.next_version(slug, now.date())
@@ -128,4 +136,5 @@ def rollback(store: StreamStore, slug: str, label: str, now: datetime) -> Versio
     )
     report = f"# {slug} — {target.label} of {target.day.isoformat()}\n\nRollback: copy of {source.label}.\n"
     write_new(target.report, report.encode("utf-8"))
-    return target
+    warning = store.publish_latest(slug, target)
+    return RollbackResult(target, store.latest_link(slug), warning)
