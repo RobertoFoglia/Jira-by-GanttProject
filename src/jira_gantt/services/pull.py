@@ -2,9 +2,8 @@
 
 1. If the latest `.gan` has planning changes not written to Jira yet, the pull stops (push them first) unless a
    merge is requested: then the `.gan` keeps them.
-2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD" baseline with its dates
-   (a later pull on the same day: "Before pull YYYY-MM-DD HH:MM"); the first pull of an ISO week also adds a
-   "Week YYYY-Www" baseline with the updated dates.
+2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD HH:MM" baseline with its
+   dates; the first pull of an ISO week also adds a "Week YYYY-Www" baseline with the updated dates.
 3. Tasks and issues are matched only by "Jira ID"; names, labels and informational columns follow Jira.
 4. Dates follow Jira only for the facts: issues started, ready, released or discarded. To-do issues keep the dates of
    the `.gan`, and Jira divergences go into the report.
@@ -48,8 +47,8 @@ from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, 
 from jira_gantt.services.versions import PlanningChange, planning_base, planning_changes, planning_state, record_for
 from jira_gantt.workdays import WorkCalendar
 
-BEFORE_PULL = "Before pull {day}"
-_NUMBERED_BEFORE_PULL = re.compile(r"^Before pull (?P<day>\d{4}-\d{2}-\d{2}) \((?P<n>\d+)\)$")
+BEFORE_PULL = "Before pull {day} {time}"
+_UNTIMED_BEFORE_PULL = re.compile(r"^Before pull (?P<day>\d{4}-\d{2}-\d{2})(?: \((?P<n>\d+)\))?$")
 _VERSION_LINE = re.compile(r"^Version: .*$", re.MULTILINE)
 
 
@@ -206,9 +205,8 @@ class _Updater:
         pull_times: dict[str, list[str]],
     ) -> None:
         _retime_baselines(self.gan, pull_times)
-        self.summary.baseline = _add_baseline(
-            self.gan, BEFORE_PULL.format(day=self.today.isoformat()), later=f"{now.astimezone(ROME):%H:%M}"
-        )
+        at = now.astimezone(ROME)
+        self.summary.baseline = _add_baseline(self.gan, BEFORE_PULL.format(day=f"{at:%Y-%m-%d}", time=f"{at:%H:%M}"))
         tasks_by_key = self.gan.by_key()
         self._rekey(client, tasks_by_key)
         tasks_by_key = self.gan.by_key()
@@ -478,24 +476,23 @@ def _pull_times(store: StreamStore, slug: str) -> dict[str, list[str]]:
 
 
 def _retime_baselines(gan: GanFile, pull_times: dict[str, list[str]]) -> None:
-    """Renames "Before pull YYYY-MM-DD (n)", written by older versions, with the time of the n-th pull of that day."""
+    """Adds the time to "Before pull YYYY-MM-DD" and "Before pull YYYY-MM-DD (n)", written by older versions: the
+    time of the first (or n-th) pull of that day."""
     existing = set(gan.baselines())
     for baseline in gan.project.findall("previous/previous-tasks"):
-        match = _NUMBERED_BEFORE_PULL.match(baseline.get("name", ""))
+        match = _UNTIMED_BEFORE_PULL.match(baseline.get("name", ""))
         times = pull_times.get(match["day"], []) if match else []
-        if match and len(times) >= int(match["n"]):
-            name = f"{BEFORE_PULL.format(day=match['day'])} {times[int(match['n']) - 1]}"
+        n = int(match["n"] or 1) if match else 0
+        if match and len(times) >= n:
+            name = BEFORE_PULL.format(day=match["day"], time=times[n - 1])
             if name not in existing:
                 baseline.set("name", name)
                 existing.add(name)
 
 
-def _add_baseline(gan: GanFile, name: str, later: str | None = None) -> str:
-    """A baseline with the current dates of every task. If the name is taken (a second pull on the same day), `later`
-    is appended to it (the time); a name still taken gets a number."""
+def _add_baseline(gan: GanFile, name: str) -> str:
+    """A baseline with the current dates of every task; a name already taken (same minute) gets a number."""
     existing = set(gan.baselines())
-    if name in existing and later:
-        name = f"{name} {later}"
     unique, n = name, 2
     while unique in existing:
         unique, n = f"{name} ({n})", n + 1

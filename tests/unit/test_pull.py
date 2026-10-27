@@ -99,7 +99,7 @@ def test_pull_adds_a_version_and_follows_jira(
     # gone from Jira: kept and marked
     assert ("FD-4", "no longer in Jira (2026-10-29)") in result.summary.gone
     # the dates before the pull, as a baseline
-    assert "Before pull 2026-10-29" in gan.baselines()
+    assert "Before pull 2026-10-29 09:00" in gan.baselines()
     assert "Stream created" in gan.baselines()
     assert result.summary.week_baseline == "Week 2026-W44"  # first pull of the week
     summary = result.summary
@@ -164,7 +164,7 @@ def test_versions_and_rollback(
         ("v002", "pull", "v001"),
         ("v003", "rollback", "v001"),
     ]
-    assert infos[1].baselines == ["Stream created", "Week 2026-W43", "Before pull 2026-10-29", "Week 2026-W44"]
+    assert infos[1].baselines == ["Stream created", "Week 2026-W43", "Before pull 2026-10-29 09:00", "Week 2026-W44"]
     assert infos[0].day == date(2026, 10, 22)
 
 
@@ -249,25 +249,29 @@ def test_weekly_baseline_only_at_the_first_pull_of_the_week(
     store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
 ) -> None:
     first = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
-    second = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    second = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11))
     assert (first.summary.week_baseline, second.summary.week_baseline) == ("Week 2026-W44", "")
     names = read_gan(store.latest("digital-signature").gan).baselines()
     assert names.count("Week 2026-W44") == 1
-    assert "Before pull 2026-10-29 09:00" in names  # a second pull on the same day: the time, not "(2)"
-    assert second.summary.baseline == "Before pull 2026-10-29 09:00"
+    assert (first.summary.baseline, second.summary.baseline) == (
+        "Before pull 2026-10-29 09:00",
+        "Before pull 2026-10-29 11:00",
+    )
 
 
-def test_numbered_baselines_of_older_versions_get_the_time_of_their_pull(
+def test_baselines_of_older_versions_get_the_time_of_their_pull(
     store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
 ) -> None:
     pull_stream("digital-signature", client=client, settings=settings, now=LATER)
     second = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11, minute=5))
-    path = second.gan.gan  # as an older version wrote it
-    path.write_text(path.read_text().replace("Before pull 2026-10-29 11:05", "Before pull 2026-10-29 (2)"))
+    path = second.gan.gan  # as an older version wrote them
+    text = path.read_text().replace("Before pull 2026-10-29 09:00", "Before pull 2026-10-29")
+    path.write_text(text.replace("Before pull 2026-10-29 11:05", "Before pull 2026-10-29 (2)"))
+    assert "Before pull 2026-10-29 (2)" in read_gan(path).baselines()
     pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=15, minute=30))
     names = read_gan(store.latest("digital-signature").gan).baselines()
     assert [n for n in names if n.startswith("Before pull")] == [
-        "Before pull 2026-10-29",
+        "Before pull 2026-10-29 09:00",
         "Before pull 2026-10-29 11:05",
         "Before pull 2026-10-29 15:30",
     ]
