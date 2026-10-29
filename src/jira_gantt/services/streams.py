@@ -78,6 +78,12 @@ class VersionFiles:
         return VersionRecord.model_validate_json(self.record.read_bytes())
 
 
+def version_label(path: Path) -> str:
+    """ "v003" for `<slug>-v003-<YYYY-MM-DD>.gan`, "" for any other name."""
+    match = _VERSION_FILE.match(path.name)
+    return f"v{int(match['number']):03d}" if match else ""
+
+
 class StreamStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -87,6 +93,12 @@ class StreamStore:
 
     def exists(self, slug: str) -> bool:
         return (self.directory(slug) / DEFINITION_FILE).exists()
+
+    def slugs(self) -> list[str]:
+        """Every stream in the streams folder (a subfolder with `stream.toml`), by name."""
+        if not self.root.exists():
+            return []
+        return sorted(path.name for path in self.root.iterdir() if (path / DEFINITION_FILE).exists())
 
     def load(self, slug: str) -> StreamDefinition:
         path = self.directory(slug) / DEFINITION_FILE

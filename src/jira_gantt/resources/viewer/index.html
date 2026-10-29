@@ -1,0 +1,830 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Gantt viewer</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect x='1' y='2' width='9' height='3' rx='1' fill='%231e6fd9'/%3E%3Crect x='4' y='7' width='10' height='3' rx='1' fill='%2343a047'/%3E%3Crect x='2' y='12' width='6' height='3' rx='1' fill='%239e9e9e'/%3E%3C/svg%3E">
+<style>
+:root {
+  --bg: #ffffff; --surface: #f7f8fa; --raised: #ffffff; --text: #1b2230; --muted: #5f6b7c; --faint: #8a94a3;
+  --line: #e2e5ea; --line-strong: #cfd4db; --stripe: #fafbfc; --hover: #eef4ff; --selected: #dce8fd;
+  --weekend: #f1f3f6; --holiday: #fdecec; --today: #d92d20; --accent: #1e6fd9; --accent-hover: #1a5fbb;
+  --on-accent: #ffffff; --focus: #1e6fd9; --summary: #3b4554; --bar: #8aa4c8; --arrow: #8792a2;
+  --later: #e53935; --earlier: #2e9d4a; --same: #9aa4b2; --ok: #0e7c3a; --warn: #a15c07; --bad: #b42318;
+  --tip-bg: #1b2230; --tip-text: #f5f7fa; --shadow: 0 8px 28px rgba(16, 24, 40, .16);
+  --row: 32px; --head: 48px; --radius: 8px;
+  font: 13px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+:root[data-theme="dark"] {
+  --bg: #12151a; --surface: #191d23; --raised: #20252d; --text: #e7e9ed; --muted: #a3acb9; --faint: #7d8796;
+  --line: #2a3039; --line-strong: #39414c; --stripe: #161a1f; --hover: #1f2a3a; --selected: #233753;
+  --weekend: #1b2027; --holiday: #36222a; --today: #f97066; --accent: #4f8ff0; --accent-hover: #6aa1f3;
+  --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5;
+  --later: #f04438; --earlier: #47cd89; --same: #6c7685; --ok: #47cd89; --warn: #fdb022; --bad: #f97066;
+  --tip-bg: #e7e9ed; --tip-text: #12151a; --shadow: 0 8px 28px rgba(0, 0, 0, .45);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12151a; --surface: #191d23; --raised: #20252d; --text: #e7e9ed; --muted: #a3acb9; --faint: #7d8796;
+    --line: #2a3039; --line-strong: #39414c; --stripe: #161a1f; --hover: #1f2a3a; --selected: #233753;
+    --weekend: #1b2027; --holiday: #36222a; --today: #f97066; --accent: #4f8ff0; --accent-hover: #6aa1f3;
+    --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5;
+    --later: #f04438; --earlier: #47cd89; --same: #6c7685; --ok: #47cd89; --warn: #fdb022; --bad: #f97066;
+    --tip-bg: #e7e9ed; --tip-text: #12151a; --shadow: 0 8px 28px rgba(0, 0, 0, .45);
+  }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); }
+body { display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+body > * { flex: none; }
+body > .workspace { flex: 1 1 auto; }
+button, select, input { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* app bar and tabs */
+.app-bar { display: flex; align-items: flex-end; gap: 16px; padding: 8px 16px 0; background: var(--surface);
+  border-bottom: 1px solid var(--line); min-width: 0; }
+.brand { font-weight: 700; padding-bottom: 9px; white-space: nowrap; display: flex; gap: 8px; align-items: center; }
+.tabs { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; min-width: 0; }
+.tab { position: relative; display: flex; align-items: center; gap: 8px; border: 1px solid transparent;
+  border-bottom: none; background: transparent; color: var(--muted); padding: 7px 14px 8px; cursor: pointer;
+  border-radius: var(--radius) var(--radius) 0 0; white-space: nowrap; transition: background .12s, color .12s; }
+.tab:hover { color: var(--text); background: color-mix(in srgb, var(--raised) 70%, transparent); }
+.tab[aria-selected="true"] { color: var(--text); background: var(--bg); border-color: var(--line); font-weight: 600;
+  margin-bottom: -1px; padding-bottom: 9px; }
+.tab .version { color: var(--faint); font-weight: 500; font-variant-numeric: tabular-nums; }
+.tab .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); display: none; }
+.tab.updated .dot { display: inline-block; }
+
+/* toolbar */
+.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px;
+  border-bottom: 1px solid var(--line); background: var(--bg); min-width: 0; }
+.group { display: flex; align-items: center; gap: 6px; }
+.meta { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meta strong { color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+.btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 6px;
+  border: 1px solid var(--line-strong); background: var(--raised); cursor: pointer; white-space: nowrap;
+  transition: background .12s, border-color .12s; }
+.btn:hover { background: var(--hover); }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+.btn.primary:hover { background: var(--accent-hover); }
+.btn:disabled { opacity: .6; cursor: progress; }
+.seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
+.seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
+.seg button + button { border-left: 1px solid var(--line-strong); }
+.seg button[aria-pressed="true"] { background: var(--selected); font-weight: 600; }
+.spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.menu-wrap { position: relative; }
+.menu { position: absolute; z-index: 40; top: 36px; left: 0; min-width: 260px; max-height: 60vh; overflow: auto;
+  background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 6px; display: none; }
+.menu.open { display: block; }
+.menu label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; cursor: pointer;
+  white-space: nowrap; }
+.menu label:hover { background: var(--hover); }
+.menu .hint { color: var(--faint); padding: 6px 8px 2px; font-size: 12px; }
+.legend { display: flex; gap: 12px; color: var(--muted); white-space: nowrap; }
+.legend i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
+
+/* pull outcome */
+.outcome { display: none; position: relative; padding: 10px 44px 10px 16px; border-bottom: 1px solid var(--line);
+  background: var(--surface); max-height: 34vh; overflow: auto; }
+.outcome.show { display: block; }
+.outcome h2 { margin: 0 0 4px; font-size: 14px; }
+.outcome ul { margin: 4px 0 8px 18px; padding: 0; }
+.outcome .close { position: absolute; top: 8px; right: 10px; }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--raised); padding: 1px 5px;
+  border-radius: 4px; border: 1px solid var(--line); overflow-wrap: anywhere; }
+
+/* workspace */
+.workspace { display: grid; grid-template-columns: var(--left, 45%) 6px minmax(0, 1fr); min-height: 0; min-width: 0; }
+.pane { display: grid; grid-template-rows: var(--head) minmax(0, 1fr); min-width: 0; min-height: 0; }
+.pane-head { overflow: hidden; background: var(--surface); border-bottom: 1px solid var(--line-strong); }
+.pane-body { min-height: 0; position: relative; }
+#tableBody { overflow-x: auto; overflow-y: hidden; }
+#chartBody { overflow: auto; }
+.splitter { cursor: col-resize; background: var(--line); border-left: 1px solid var(--line-strong);
+  border-right: 1px solid var(--line-strong); }
+.splitter:hover, .splitter.dragging, .splitter:focus-visible { background: var(--accent); outline: none; }
+
+/* table */
+.thead, .trow { display: flex; width: max-content; min-width: 100%; }
+.th { position: relative; display: flex; align-items: flex-end; height: var(--head); padding: 0 10px 8px;
+  font-weight: 600; color: var(--muted); border-right: 1px solid var(--line); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; flex: none; user-select: none; }
+.th .resize { position: absolute; top: 0; right: -4px; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }
+.th .resize:hover, .th .resize.dragging { background: color-mix(in srgb, var(--accent) 40%, transparent); }
+.trow { height: var(--row); align-items: stretch; border-bottom: 1px solid transparent; cursor: default; }
+.trow:nth-child(even) { background: var(--stripe); }
+.td { flex: none; display: flex; align-items: center; padding: 0 10px; border-right: 1px solid var(--line);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.td > .text { overflow: hidden; text-overflow: ellipsis; }
+.td.num { justify-content: flex-end; font-variant-numeric: tabular-nums; }
+.td.key { color: var(--muted); font-variant-numeric: tabular-nums; }
+.td.name { padding-left: 4px; }
+.td.name .scroll { overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: thin; flex: 1;
+  min-width: 0; padding: 6px 0; }
+.trow.summary .td.name .label { font-weight: 600; }
+.caret { flex: none; width: 20px; height: 20px; display: inline-grid; place-items: center; border: none;
+  background: transparent; color: var(--muted); cursor: pointer; border-radius: 4px; padding: 0; }
+.caret:hover { background: var(--hover); color: var(--text); }
+.caret.none { visibility: hidden; }
+.swatch { width: 12px; height: 12px; border-radius: 3px; border: 1px solid var(--line-strong); margin-right: 6px; flex: none; }
+.trow.hover { background: var(--hover) !important; }
+.trow.selected { background: var(--selected) !important; }
+#hoverBand { fill: var(--hover); } #selectBand { fill: var(--selected); }
+
+/* chart */
+svg { display: block; }
+svg text { fill: var(--muted); font-size: 11px; }
+svg .head-strong { fill: var(--text); font-weight: 600; }
+svg .bar-label { font-size: 11px; font-weight: 600; pointer-events: none; }
+.bar { cursor: default; }
+.bar:hover rect.fill, .bar:hover path.fill { filter: brightness(1.06); stroke: var(--text); stroke-width: 1; }
+
+/* status bar, tooltip, states */
+.status-bar { display: flex; gap: 18px; align-items: center; padding: 5px 16px; border-top: 1px solid var(--line);
+  background: var(--surface); color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; min-width: 0; }
+.status-bar .file { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.status-bar kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line-strong); border-bottom-width: 2px;
+  border-radius: 4px; padding: 0 4px; background: var(--raised); }
+#tip { position: fixed; z-index: 60; pointer-events: none; display: none; max-width: min(460px, 90vw);
+  background: var(--tip-bg); color: var(--tip-text); border-radius: var(--radius); padding: 10px 12px; font-size: 12px;
+  line-height: 1.5; box-shadow: var(--shadow); white-space: pre-wrap; }
+#tip b { font-size: 13px; }
+.state { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); text-align: center;
+  padding: 24px; }
+.state .box { display: grid; gap: 10px; justify-items: center; }
+@media (max-width: 760px) {
+  .brand span, .legend { display: none; }
+  .workspace { --left: 40% !important; }
+}
+</style>
+</head>
+<body>
+<header class="app-bar">
+  <div class="brand" aria-hidden="true">
+    <svg width="18" height="18" viewBox="0 0 16 16"><rect x="1" y="2" width="9" height="3" rx="1" fill="#1e6fd9"/><rect x="4" y="7" width="10" height="3" rx="1" fill="#43a047"/><rect x="2" y="12" width="6" height="3" rx="1" fill="#9e9e9e"/></svg>
+    <span>Gantt viewer</span>
+  </div>
+  <nav class="tabs" id="tabs" role="tablist" aria-label="Gantt files"></nav>
+</header>
+<div class="toolbar" id="toolbar" role="toolbar" aria-label="View controls"></div>
+<section class="outcome" id="outcome" aria-live="polite"></section>
+<main class="workspace" id="workspace">
+  <section class="pane" aria-label="Task table">
+    <div class="pane-head" id="tableHead"></div>
+    <div class="pane-body" id="tableBody"></div>
+  </section>
+  <div class="splitter" id="splitter" role="separator" aria-orientation="vertical" aria-label="Resize the task table"
+       tabindex="0"></div>
+  <section class="pane" aria-label="Timeline">
+    <div class="pane-head" id="chartHead"></div>
+    <div class="pane-body" id="chartBody"><div class="state"><div class="box"><span class="spinner"></span>Loading…</div></div></div>
+  </section>
+</main>
+<footer class="status-bar" id="status"></footer>
+<div id="tip" role="tooltip"></div>
+<script>
+"use strict";
+function reportError(message) {
+  document.body.dataset.error = message;
+  const status = document.getElementById("status");
+  if (status) status.innerHTML = `<span class="bad">Viewer error: ${String(message).replace(/</g, "&lt;")}</span>`;
+}
+window.addEventListener("error", (event) => reportError(`${event.message} (line ${event.lineno})`));
+window.addEventListener("unhandledrejection", (event) => reportError(event.reason?.stack || event.reason));
+const TOKEN = "__VIEWER_TOKEN__";
+const DAY = 86400000, SHOWN = 15, MAX_BASELINES = 4, MIN_COL = 40;
+const ZOOMS = { fit: null, day: 30, week: 12, month: 4 };
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const utc = (iso) => { const [y, m, d] = iso.split("-").map(Number); return Date.UTC(y, m - 1, d); };
+const isoOf = (ms) => new Date(ms).toISOString().slice(0, 10);
+const addDays = (iso, n) => isoOf(utc(iso) + n * DAY);
+const cssVar = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const isoWeek = (ms) => { const d = new Date(ms); const day = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - day + 3);
+  const first = new Date(Date.UTC(d.getUTCFullYear(), 0, 4)); return 1 + Math.round(((d - first) / DAY - 3 + ((first.getUTCDay() + 6) % 7)) / 7); };
+
+// -- preferences (per viewer, in this browser only) ------------------------------------------------------
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem("gantt-viewer:" + key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem("gantt-viewer:" + key, JSON.stringify(value)); } catch { /* private mode */ } },
+};
+const state = {
+  tabs: [], active: 0, views: {}, updated: new Set(), selected: null,
+  zoom: store.get("zoom", "day"), theme: store.get("theme", "auto"),
+};
+const perFile = (view, key, fallback) => store.get(`${key}:${view.title}`, fallback);
+const setPerFile = (view, key, value) => store.set(`${key}:${view.title}`, value);
+
+function applyTheme() {
+  if (state.theme === "auto") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = state.theme;
+}
+applyTheme();
+$("workspace").style.setProperty("--left", store.get("left", "45%"));
+
+// -- data -------------------------------------------------------------------------------------------------
+async function getJSON(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  const data = await response.json().catch(() => ({ error: response.statusText }));
+  if (!response.ok) throw Object.assign(new Error(data.error || response.statusText), { status: response.status, data });
+  return data;
+}
+
+async function loadTabs() {
+  state.tabs = await getJSON("/api/gantts");
+  renderTabs();
+}
+
+async function loadView(index, attempt = 0) {
+  try {
+    const fresh = await getJSON(`/api/gantts/${index}`);
+    const old = state.views[index];
+    if (old?._shown) { fresh._shown = true; fresh._scroll = old === state.views[state.active] && index === state.active ? [$("chartBody").scrollLeft, $("chartBody").scrollTop, $("tableBody").scrollLeft] : old._scroll; }
+    state.views[index] = fresh;
+    if (index === state.active) render({ keepScroll: true });
+    renderTabs();
+  } catch (error) {
+    if (error.status === 503 && attempt < 10) return setTimeout(() => loadView(index, attempt + 1), 300);
+    if (index === state.active) showState(`<div class="box"><span class="bad">${esc(error.message)}</span><button class="btn" onclick="loadView(${index})">Retry</button></div>`);
+  }
+}
+
+function showState(html) {
+  $("tableHead").innerHTML = ""; $("tableBody").innerHTML = ""; $("chartHead").innerHTML = "";
+  $("chartBody").innerHTML = `<div class="state">${html}</div>`;
+}
+
+// -- tabs -------------------------------------------------------------------------------------------------
+function renderTabs() {
+  $("tabs").innerHTML = state.tabs.map((tab) => {
+    const view = state.views[tab.index];
+    const selected = tab.index === state.active;
+    return `<button class="tab${state.updated.has(tab.index) ? " updated" : ""}" role="tab" id="tab-${tab.index}"
+      aria-selected="${selected}" tabindex="${selected ? 0 : -1}" data-index="${tab.index}" title="${esc(tab.file)}">
+      <span>${esc(view?.title || tab.slug || tab.label)}</span><span class="version">${esc(tab.version)}</span>
+      <span class="dot" aria-label="updated"></span></button>`;
+  }).join("");
+  for (const button of $("tabs").querySelectorAll(".tab")) button.onclick = () => select(Number(button.dataset.index));
+  const view = state.views[state.active];
+  document.title = view ? `${view.title} ${view.version} — Gantt viewer` : "Gantt viewer";
+}
+
+$("tabs").addEventListener("keydown", (event) => {
+  if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+  event.preventDefault();
+  const n = state.tabs.length;
+  const next = event.key === "Home" ? 0 : event.key === "End" ? n - 1
+    : (state.active + (event.key === "ArrowRight" ? 1 : -1) + n) % n;
+  select(next);
+  $(`tab-${next}`)?.focus();
+});
+
+function select(index) {
+  if (index === state.active && state.views[index]) return;
+  saveScroll();
+  state.active = index;
+  state.selected = null;
+  state.updated.delete(index);
+  $("outcome").className = "outcome";
+  renderTabs();
+  if (state.views[index]) render({ keepScroll: true });
+  else { showState('<div class="box"><span class="spinner"></span>Loading…</div>'); loadView(index); }
+}
+
+// -- toolbar ----------------------------------------------------------------------------------------------
+function renderToolbar(view) {
+  const tab = state.tabs[state.active];
+  const chosen = perFile(view, "baselines", defaultBaselines(view));
+  const columns = columnsOf(view);
+  const zoomButtons = Object.keys(ZOOMS).map((z) =>
+    `<button type="button" data-zoom="${z}" aria-pressed="${state.zoom === z}" title="${z === "fit" ? "Fit the whole plan (F)" : "Zoom: " + z}">${z[0].toUpperCase() + z.slice(1)}</button>`).join("");
+  $("toolbar").innerHTML = `
+    ${tab.can_pull ? '<button class="btn primary" id="pull" title="Read Jira and add a new version of this stream">PULL</button>' : '<span class="meta" title="A file given by path: no pull">Read-only file</span>'}
+    <div class="group"><span class="meta">Zoom</span><div class="seg" role="group" aria-label="Zoom">${zoomButtons}</div></div>
+    <button class="btn" id="today" title="Scroll to today (T)">Today</button>
+    <div class="menu-wrap">
+      <button class="btn" id="baselinesButton" aria-haspopup="true" aria-expanded="false">Baselines <span class="meta">${chosen.length}/${view.baselines.length}</span></button>
+      <div class="menu" id="baselinesMenu" role="menu">
+        ${view.baselines.map((b) => `<label><input type="checkbox" value="${esc(b.name)}"${chosen.includes(b.name) ? " checked" : ""}> ${esc(b.name)}</label>`).join("") || '<div class="hint">No baselines in this file.</div>'}
+        <div class="hint">Up to ${MAX_BASELINES} at a time, drawn under each bar.</div>
+      </div>
+    </div>
+    <div class="menu-wrap">
+      <button class="btn" id="columnsButton" aria-haspopup="true" aria-expanded="false">Columns <span class="meta">${columns.filter((c) => c.shown).length}/${columns.length}</span></button>
+      <div class="menu" id="columnsMenu" role="menu">
+        ${columns.map((c) => `<label><input type="checkbox" value="${esc(c.id)}"${c.shown ? " checked" : ""}${c.id === "tpd3" ? " disabled" : ""}> ${esc(c.name)}${c.visible ? "" : ' <span class="meta">(hidden in GanttProject)</span>'}</label>`).join("")}
+        <div class="hint"><button class="btn" id="resetColumns">As in GanttProject</button></div>
+      </div>
+    </div>
+    <span class="legend" aria-label="Baseline legend"><span><i style="background:var(--later)"></i>ends later</span><span><i style="background:var(--earlier)"></i>ends earlier</span><span><i style="background:var(--same)"></i>same end</span></span>
+    <span class="spacer"></span>
+    <button class="btn" id="theme" title="Theme: ${state.theme}" aria-label="Theme: ${state.theme}">${{ auto: "◐ Auto", light: "☀ Light", dark: "☾ Dark" }[state.theme]}</button>`;
+
+  for (const button of $("toolbar").querySelectorAll("[data-zoom]")) button.onclick = () => setZoom(button.dataset.zoom);
+  $("today").onclick = scrollToToday;
+  $("theme").onclick = () => { state.theme = { auto: "light", light: "dark", dark: "auto" }[state.theme]; store.set("theme", state.theme); applyTheme(); render({ keepScroll: true }); };
+  if (tab.can_pull) $("pull").onclick = () => pull(false);
+  bindMenu("baselinesButton", "baselinesMenu", (box, menu) => {
+    const picked = [...menu.querySelectorAll("input:checked")].map((b) => b.value);
+    if (picked.length > MAX_BASELINES) { box.checked = false; return; }
+    setPerFile(view, "baselines", picked);
+    render({ keepScroll: true, reopen: "baselines" });
+  });
+  bindMenu("columnsButton", "columnsMenu", (box, menu) => {
+    setPerFile(view, "columns", [...menu.querySelectorAll("input:checked")].map((b) => b.value));
+    render({ keepScroll: true, reopen: "columns" });
+  });
+  $("resetColumns").onclick = () => { setPerFile(view, "columns", null); setPerFile(view, "widths", {}); render({ keepScroll: true }); };
+}
+
+function bindMenu(buttonId, menuId, onChange) {
+  const button = $(buttonId), menu = $(menuId);
+  button.onclick = (event) => {
+    event.stopPropagation();
+    const open = !menu.classList.contains("open");
+    document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open"));
+    menu.classList.toggle("open", open);
+    button.setAttribute("aria-expanded", String(open));
+  };
+  menu.onclick = (event) => event.stopPropagation();
+  for (const box of menu.querySelectorAll("input")) box.onchange = () => onChange(box, menu);
+}
+document.addEventListener("click", () => document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")));
+
+function defaultBaselines(view) {
+  const names = view.baselines.map((b) => b.name);
+  const weekly = names.filter((n) => n.startsWith("Week ")).slice(-1);
+  return weekly.length ? weekly : names.slice(-1);
+}
+
+function setZoom(zoom) {
+  state.zoom = zoom;
+  store.set("zoom", zoom);
+  render({ keepScroll: false });
+  if (zoom !== "fit") scrollToToday();
+}
+
+// -- columns ----------------------------------------------------------------------------------------------
+function columnsOf(view) {
+  const chosen = perFile(view, "columns", null);
+  const widths = perFile(view, "widths", {});
+  return view.columns.map((c) => ({ ...c, width: widths[c.id] || c.width, shown: chosen ? chosen.includes(c.id) : c.visible }));
+}
+const NUMERIC = new Set(["tpd6", "tpd7", "tpd10"]);
+
+// -- render -----------------------------------------------------------------------------------------------
+let measure;
+function textWidth(text) {
+  measure ||= document.createElement("canvas").getContext("2d");
+  measure.font = `600 11px ${getComputedStyle(document.documentElement).fontFamily}`;
+  return measure.measureText(text).width;
+}
+
+const barText = (task) => `${task.key || task.name.slice(0, 16)}  ${task.complete}%`;
+
+function luminance(hex) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return 0.5;
+  const [r, g, b] = [0, 2, 4].map((i) => { const c = parseInt(m[1].slice(i, i + 2), 16) / 255; return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function visibleTasks(view, collapsed) {
+  const hidden = new Set();
+  return view.tasks.filter((task) => {
+    if (task.parent !== null && (hidden.has(task.parent) || collapsed.has(task.parent))) { hidden.add(task.id); return false; }
+    return true;
+  });
+}
+
+function saveScroll() {
+  const view = state.views[state.active];
+  if (view && view._shown) view._scroll = [$("chartBody").scrollLeft, $("chartBody").scrollTop, $("tableBody").scrollLeft];
+}
+
+function render({ keepScroll = true, reopen = null } = {}) {
+  const view = state.views[state.active];
+  if (!view) return;
+  if (keepScroll) saveScroll();
+  renderTabs();
+  renderToolbar(view);
+  if (reopen) { $(`${reopen}Menu`).classList.add("open"); $(`${reopen}Button`).setAttribute("aria-expanded", "true"); }
+
+  const collapsed = new Set(perFile(view, "collapsed", []));
+  const tasks = visibleTasks(view, collapsed);
+  const columns = columnsOf(view).filter((c) => c.shown);
+  const chosen = perFile(view, "baselines", defaultBaselines(view)).map((n) => view.baselines.find((b) => b.name === n)).filter(Boolean);
+  renderTable(view, tasks, columns, collapsed);
+  renderChart(view, tasks, chosen);
+  renderStatus(view);
+
+  const [left, top, tableLeft] = keepScroll && view._scroll ? view._scroll : [null, 0, 0];
+  view._shown = true;
+  $("chartBody").scrollTop = top; $("tableBody").scrollTop = top; $("tableBody").scrollLeft = tableLeft;
+  $("tableHead").scrollLeft = tableLeft;
+  if (left === null) state.zoom === "fit" ? ($("chartBody").scrollLeft = 0) : scrollToToday();
+  else { $("chartBody").scrollLeft = left; $("chartHead").scrollLeft = left; }
+}
+
+function renderTable(view, tasks, columns, collapsed) {
+  const head = columns.map((c) => `<div class="th" style="width:${c.width}px" title="${esc(c.name)}">${esc(c.name)}<span class="resize" data-col="${esc(c.id)}" aria-hidden="true"></span></div>`).join("");
+  $("tableHead").innerHTML = `<div class="thead">${head}</div>`;
+  const rows = tasks.map((task, i) => {
+    const cells = columns.map((c) => {
+      const value = task.values[c.id] ?? "";
+      if (c.id === "tpd3") {
+        const caret = task.summary
+          ? `<button class="caret" data-toggle="${task.id}" aria-expanded="${!collapsed.has(task.id)}" aria-label="${collapsed.has(task.id) ? "Expand" : "Collapse"} ${esc(task.name)}">${collapsed.has(task.id) ? "▸" : "▾"}</button>`
+          : '<span class="caret none"></span>';
+        return `<div class="td name" style="width:${c.width}px;padding-left:${4 + task.level * 16}px">${caret}<div class="scroll" title="${esc(value)}"><span class="label">${esc(value)}</span></div></div>`;
+      }
+      if (c.id === "tpd14" && value) return `<div class="td" style="width:${c.width}px"><span class="swatch" style="background:${esc(value)}"></span><span class="text">${esc(value)}</span></div>`;
+      const kind = c.id === "tpc0" ? " key" : NUMERIC.has(c.id) ? " num" : "";
+      const text = c.id === "tpd15" ? value.split("\n")[0] : value;
+      return `<div class="td${kind}" style="width:${c.width}px" title="${esc(value)}"><span class="text">${esc(text)}</span></div>`;
+    }).join("");
+    return `<div class="trow${task.summary ? " summary" : ""}${state.selected === task.id ? " selected" : ""}" data-row="${i}" data-id="${task.id}">${cells}</div>`;
+  }).join("");
+  $("tableBody").innerHTML = tasks.length ? `<div class="tbody">${rows}<div style="height:24px"></div></div>` : '<div class="state">No tasks.</div>';
+
+  for (const caret of $("tableBody").querySelectorAll("[data-toggle]")) {
+    caret.onclick = (event) => {
+      event.stopPropagation();
+      const id = Number(caret.dataset.toggle);
+      collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id);
+      setPerFile(view, "collapsed", [...collapsed]);
+      render({ keepScroll: true });
+    };
+  }
+  for (const handle of $("tableHead").querySelectorAll(".resize")) bindColumnResize(view, handle);
+}
+
+function bindColumnResize(view, handle) {
+  handle.onpointerdown = (event) => {
+    event.preventDefault();
+    const th = handle.parentElement, start = event.clientX, width = th.offsetWidth, id = handle.dataset.col;
+    handle.classList.add("dragging");
+    handle.setPointerCapture(event.pointerId);
+    const cells = [th, ...$("tableBody").querySelectorAll(`.trow > .td:nth-child(${[...th.parentElement.children].indexOf(th) + 1})`)];
+    handle.onpointermove = (move) => { const w = Math.max(MIN_COL, width + move.clientX - start); for (const cell of cells) cell.style.width = w + "px"; };
+    handle.onpointerup = (up) => {
+      handle.onpointermove = handle.onpointerup = null;
+      handle.classList.remove("dragging");
+      const widths = perFile(view, "widths", {});
+      widths[id] = Math.max(MIN_COL, width + up.clientX - start);
+      setPerFile(view, "widths", widths);
+    };
+  };
+}
+
+function dayWidth(view) {
+  if (state.zoom === "day") {  // wide enough for the Jira key and the % complete inside the shortest bar
+    let needed = ZOOMS.day;
+    for (const task of view.tasks) {
+      if (task.milestone) continue;
+      const days = Math.max((utc(task.end) - utc(task.start)) / DAY, 1);
+      needed = Math.max(needed, (textWidth(barText(task)) + 12) / days);
+    }
+    return Math.min(needed, 140);
+  }
+  if (state.zoom !== "fit") return ZOOMS[state.zoom];
+  const days = (utc(view.end) - utc(view.start)) / DAY;
+  return Math.max(($("chartBody").clientWidth - 2) / days, 1.5);
+}
+
+function renderChart(view, tasks, chosen) {
+  const width = dayWidth(view), rowHeight = parseInt(cssVar("--row"), 10), headHeight = parseInt(cssVar("--head"), 10);
+  const available = $("chartBody").clientWidth;
+  const days = Math.max(Math.ceil((utc(view.end) - utc(view.start)) / DAY), Math.ceil(available / width));
+  const end = addDays(view.start, days);
+  const x = (iso) => ((utc(iso) - utc(view.start)) / DAY) * width;
+  const totalWidth = Math.max(days * width, available), height = tasks.length * rowHeight;
+  const holidays = new Map(view.holidays.map((h) => [h.day, h.name]));
+  const mode = width >= 18 ? "day" : width >= 5 ? "week" : "month";
+
+  // header: two bands
+  let head = "";
+  const top = 20, bottom = headHeight;
+  for (let d = 0; d <= days; d++) {
+    const ms = utc(view.start) + d * DAY, date = new Date(ms), px = d * width;
+    const newMonth = date.getUTCDate() === 1 || d === 0, newYear = (date.getUTCMonth() === 0 && date.getUTCDate() === 1) || d === 0;
+    if (mode !== "month" && newMonth) {
+      head += `<line x1="${px}" y1="0" x2="${px}" y2="${bottom}" stroke="var(--line-strong)"/><text class="head-strong" x="${px + 6}" y="15">${date.toLocaleString("en", { month: "long", year: "numeric", timeZone: "UTC" })}</text>`;
+    }
+    if (mode === "month" && newYear) head += `<line x1="${px}" y1="0" x2="${px}" y2="${bottom}" stroke="var(--line-strong)"/><text class="head-strong" x="${px + 6}" y="15">${date.getUTCFullYear()}</text>`;
+    if (mode === "month" && newMonth) head += `<line x1="${px}" y1="${top + 4}" x2="${px}" y2="${bottom}" stroke="var(--line)"/><text x="${px + 4}" y="${bottom - 9}">${date.toLocaleString("en", { month: "short", timeZone: "UTC" })}</text>`;
+    if (mode === "week" && date.getUTCDay() === 1) head += `<line x1="${px}" y1="${top + 4}" x2="${px}" y2="${bottom}" stroke="var(--line)"/><text x="${px + 4}" y="${bottom - 9}">W${isoWeek(ms)} · ${date.getUTCDate()}</text>`;
+    if (mode === "day" && d < days) {
+      const weekend = date.getUTCDay() === 0 || date.getUTCDay() === 6;
+      head += `<text x="${px + width / 2}" y="${bottom - 9}" text-anchor="middle"${weekend ? ' style="fill:var(--faint)"' : ""}>${date.getUTCDate()}</text>`;
+      if (date.getUTCDay() === 1) head += `<line x1="${px}" y1="${top + 4}" x2="${px}" y2="${bottom}" stroke="var(--line)"/>`;
+    }
+  }
+  const todayX = x(view.today);
+  head += `<line x1="${todayX}" y1="${top}" x2="${todayX}" y2="${bottom}" stroke="var(--today)" stroke-width="1.5"/>` +
+    `<rect x="${todayX - 23}" y="3" width="46" height="15" rx="7.5" fill="var(--today)"/><text x="${todayX}" y="14" text-anchor="middle" style="fill:#fff;font-size:10px;font-weight:600">Today</text>`;
+  $("chartHead").innerHTML = `<svg width="${totalWidth}" height="${headHeight}" aria-hidden="true">${head}</svg>`;
+
+  // body
+  let body = "";
+  tasks.forEach((task, i) => {
+    body += `<rect class="chart-row" data-row="${i}" x="0" y="${i * rowHeight}" width="${totalWidth}" height="${rowHeight}" fill="${i % 2 ? "var(--stripe)" : "transparent"}"/>`;
+  });
+  if (mode !== "month") {
+    for (let d = 0; d < days; d++) {
+      const iso = addDays(view.start, d), weekday = new Date(utc(iso)).getUTCDay();
+      if (weekday === 0 || weekday === 6 || holidays.has(iso)) {
+        body += `<rect x="${d * width}" y="0" width="${width}" height="${height}" fill="var(${holidays.has(iso) ? "--holiday" : "--weekend"})" opacity=".75" pointer-events="none"/>`;
+      }
+    }
+  }
+  // the highlighted and the selected row, across the whole timeline (above weekends, below the bars)
+  const selectedRow = tasks.findIndex((task) => task.id === state.selected);
+  body += `<rect id="selectBand" x="0" y="${Math.max(selectedRow, 0) * rowHeight}" width="${totalWidth}" height="${rowHeight}" visibility="${selectedRow < 0 ? "hidden" : "visible"}" pointer-events="none"/>`;
+  body += `<rect id="hoverBand" x="0" y="0" width="${totalWidth}" height="${rowHeight}" visibility="hidden" opacity=".9" pointer-events="none"/>`;
+  body += `<line x1="${todayX}" y1="0" x2="${todayX}" y2="${height}" stroke="var(--today)" stroke-width="1.5" stroke-dasharray="4 3" pointer-events="none"/>`;
+
+  const barHeight = chosen.length ? 18 : 20, barTop = chosen.length ? 3 : (rowHeight - barHeight) / 2;
+  const PROGRESS = 4;  // height of the completion strip: at the bottom of a task bar, at the top of a parent bar
+  const defs = [];
+  tasks.forEach((task, i) => {
+    const y = i * rowHeight, left = x(task.start), right = Math.max(x(task.end), left + 3), w = right - left;
+    chosen.forEach((baseline, b) => {
+      const span = baseline.tasks[task.id];
+      if (!span) return;
+      const tone = utc(task.end) > utc(span[1]) ? "--later" : utc(task.end) < utc(span[1]) ? "--earlier" : "--same";
+      body += `<rect x="${x(span[0])}" y="${y + barTop + barHeight + 2 + b * 3}" width="${Math.max(x(span[1]) - x(span[0]), 2)}" height="2" rx="1" fill="var(${tone})" pointer-events="none"/>`;
+    });
+    const label = task.key || task.name;
+    if (task.milestone) {
+      const cx = left, cy = y + barTop + barHeight / 2, r = barHeight / 2;
+      body += `<g class="bar" data-id="${task.id}" data-row="${i}"><path class="fill" d="M${cx} ${cy - r} L${cx + r} ${cy} L${cx} ${cy + r} L${cx - r} ${cy} Z" fill="${esc(task.color || "var(--summary)")}"/>` +
+        `<text class="bar-label" x="${cx + r + 4}" y="${cy + 4}" style="fill:var(--text)">${esc(label)}</text></g>`;
+      return;
+    }
+    const color = task.summary ? cssVar("--summary") : (task.color || cssVar("--bar"));
+    const dark = luminance(color) < 0.45;
+    const ink = dark ? "#ffffff" : "#1b2230";  // text and completion strip: in contrast with the bar
+    const top = y + barTop, h = task.summary ? barHeight - 4 : barHeight;
+    const clip = `clip-${state.active}-${task.id}`;
+    defs.push(`<clipPath id="${clip}"><rect x="${left + 4}" y="${top}" width="${Math.max(w - 8, 0)}" height="${h}"/></clipPath>`);
+    let shape = task.summary
+      ? `<path class="fill" d="M${left} ${top} H${right} V${top + h + 4} L${right - 5} ${top + h} H${left + 5} L${left} ${top + h + 4} Z" fill="${esc(color)}"/>`
+      : `<rect class="fill" x="${left}" y="${top}" width="${w}" height="${h}" rx="4" fill="${esc(color)}"/>`;
+    const stripY = task.summary ? top + 1.5 : top + h - PROGRESS - 1.5, stripW = Math.max(w - 6, 0);
+    shape += `<rect x="${left + 3}" y="${stripY}" width="${stripW}" height="${PROGRESS}" rx="2" fill="${ink}" opacity=".25" pointer-events="none"/>`;
+    if (task.complete > 0) {
+      shape += `<rect x="${left + 3}" y="${stripY}" width="${stripW * Math.min(task.complete, 100) / 100}" height="${PROGRESS}" rx="2" fill="${ink}" opacity=".95" pointer-events="none"/>`;
+    }
+    const full = barText(task);
+    const text = textWidth(full) <= w - 8 ? full : label;  // only in the overview zooms: a short bar shows the key, clipped
+    const textY = task.summary ? top + PROGRESS + 1.5 + (h - PROGRESS - 1.5) / 2 + 3.5 : top + (h - PROGRESS - 1.5) / 2 + 4.5;
+    shape += `<text class="bar-label sticky" data-left="${left}" data-right="${right}" data-tw="${textWidth(text)}" x="${left + 5}" y="${textY}" clip-path="url(#${clip})" style="fill:${ink};font-size:${task.summary ? 10 : 11}px">${esc(text)}</text>`;
+    body += `<g class="bar" data-id="${task.id}" data-row="${i}">${shape}</g>`;
+  });
+
+  const rowOf = new Map(tasks.map((task, i) => [task.id, i])), byId = new Map(view.tasks.map((t) => [t.id, t]));
+  for (const dep of view.dependencies) {
+    if (!rowOf.has(dep.predecessor) || !rowOf.has(dep.successor)) continue;
+    const from = byId.get(dep.predecessor), to = byId.get(dep.successor);
+    const start = dep.type === 1 || dep.type === 4 ? x(from.start) : x(from.end);
+    const target = dep.type === 3 || dep.type === 4 ? x(to.end) : x(to.start);
+    const y1 = rowOf.get(dep.predecessor) * rowHeight + rowHeight / 2, y2 = rowOf.get(dep.successor) * rowHeight + rowHeight / 2;
+    const bend = start + 8;
+    const path = target >= bend + 6 ? `M${start} ${y1} H${bend} V${y2} H${target - 1}` : `M${start} ${y1} H${bend} V${y1 + (y2 > y1 ? rowHeight / 2 : -rowHeight / 2)} H${target - 10} V${y2} H${target - 1}`;
+    body += `<path d="${path}" fill="none" stroke="var(--arrow)" stroke-width="1.2" marker-end="url(#arrow)" pointer-events="none"/>`;
+  }
+  const markers = '<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--arrow)"/></marker>';
+  $("chartBody").innerHTML = tasks.length
+    ? `<svg id="chartSvg" width="${totalWidth}" height="${height + 24}" role="img" aria-label="Timeline of ${esc(view.title)}"><defs>${markers}${defs.join("")}</defs>${body}</svg>`
+    : '<div class="state">No tasks.</div>';
+  bindRows(view, chosen);
+  requestAnimationFrame(stickLabels);
+}
+
+// a bar that starts before the visible area keeps its label at the left edge of what is visible
+let labelsQueued = false;
+function stickLabels() {
+  labelsQueued = false;
+  const edge = $("chartBody").scrollLeft + 5;
+  for (const label of document.querySelectorAll("#chartSvg .sticky")) {
+    const left = +label.dataset.left, right = +label.dataset.right, width = +label.dataset.tw;
+    label.setAttribute("x", Math.max(left + 5, Math.min(edge, right - width - 5)));
+  }
+}
+
+function renderStatus(view) {
+  const issues = view.tasks.filter((t) => t.key && !t.summary);
+  const done = issues.filter((t) => t.complete >= 100).length;
+  $("status").innerHTML = `<span><strong>${view.tasks.length}</strong> tasks · ${done}/${issues.length} issues complete</span>` +
+    (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
+    `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
+    `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>←</kbd><kbd>→</kbd> tabs</span>`;
+}
+
+// -- interaction ------------------------------------------------------------------------------------------
+function bindRows(view, chosen) {
+  const tip = $("tip"), byId = new Map(view.tasks.map((t) => [t.id, t]));
+  const rowHeight = parseInt(cssVar("--row"), 10), band = $("hoverBand");
+  const highlight = (row) => {
+    document.querySelectorAll(".trow.hover").forEach((e) => e.classList.remove("hover"));
+    if (row === null) { band?.setAttribute("visibility", "hidden"); return; }
+    document.querySelector(`.trow[data-row="${row}"]`)?.classList.add("hover");
+    band?.setAttribute("y", Number(row) * rowHeight);
+    band?.setAttribute("visibility", "visible");
+  };
+  const show = (event, task) => {
+    let html = `<b>${esc(task.key ? task.key + " — " : "")}${esc(task.name)}</b>\n${task.start} → ${task.last} · ${task.duration} working days · ${task.complete}% complete`;
+    if (task.status) html += `\nStatus: ${esc(task.status)}`;
+    if (task.assignee) html += `\nAssignee: ${esc(task.assignee)}`;
+    for (const baseline of chosen) {
+      const span = baseline.tasks[task.id];
+      if (!span) continue;
+      const delta = Math.round((utc(task.end) - utc(span[1])) / DAY);
+      html += `\n${esc(baseline.name)}: ends ${addDays(span[1], -1)}${delta ? ` (${delta > 0 ? "+" : ""}${delta} days)` : " (same end)"}`;
+    }
+    if (task.note) html += `\n\n${esc(task.note)}`;
+    tip.innerHTML = html;
+    tip.style.display = "block";
+    const w = tip.offsetWidth, h = tip.offsetHeight;
+    tip.style.left = Math.max(8, Math.min(event.clientX + 14, innerWidth - w - 8)) + "px";
+    tip.style.top = Math.max(8, Math.min(event.clientY + 16, innerHeight - h - 8)) + "px";
+  };
+  const hide = () => { tip.style.display = "none"; highlight(null); };
+  for (const element of document.querySelectorAll("#chartSvg .bar, #tableBody .trow")) {
+    const task = byId.get(Number(element.dataset.id));
+    element.addEventListener("mousemove", (event) => { highlight(element.dataset.row); show(event, task); });
+    element.addEventListener("mouseleave", hide);
+    element.addEventListener("click", () => {
+      state.selected = state.selected === task.id ? null : task.id;
+      document.querySelectorAll(".trow.selected").forEach((e) => e.classList.remove("selected"));
+      const selectBand = $("selectBand");
+      if (state.selected !== null) {
+        document.querySelector(`.trow[data-id="${task.id}"]`)?.classList.add("selected");
+        selectBand?.setAttribute("y", Number(element.dataset.row) * rowHeight);
+      }
+      selectBand?.setAttribute("visibility", state.selected === null ? "hidden" : "visible");
+      if (element.classList.contains("trow")) scrollToTask(task);
+    });
+  }
+  for (const row of document.querySelectorAll("#chartSvg .chart-row")) {
+    row.addEventListener("mousemove", () => highlight(row.dataset.row));
+    row.addEventListener("mouseleave", () => highlight(null));
+    row.addEventListener("click", () => document.querySelector(`#chartSvg .bar[data-row="${row.dataset.row}"]`)?.dispatchEvent(new Event("click")));
+  }
+}
+
+function scrollToTask(task) {
+  const view = state.views[state.active], body = $("chartBody");
+  const px = ((utc(task.start) - utc(view.start)) / DAY) * dayWidth(view);
+  if (px < body.scrollLeft || px > body.scrollLeft + body.clientWidth - 40) body.scrollTo({ left: Math.max(px - 40, 0), behavior: "smooth" });
+}
+
+function scrollToToday() {
+  const view = state.views[state.active];
+  if (!view) return;
+  const px = ((utc(view.today) - utc(view.start)) / DAY) * dayWidth(view);
+  $("chartBody").scrollLeft = Math.max(px - $("chartBody").clientWidth / 3, 0);
+}
+
+// one vertical scroll for both panes; each pane scrolls horizontally on its own
+$("chartBody").addEventListener("scroll", () => {
+  $("tableBody").scrollTop = $("chartBody").scrollTop;
+  $("chartHead").scrollLeft = $("chartBody").scrollLeft;
+  if (!labelsQueued) { labelsQueued = true; requestAnimationFrame(stickLabels); }
+});
+$("tableBody").addEventListener("scroll", () => { $("tableHead").scrollLeft = $("tableBody").scrollLeft; });
+$("tableBody").addEventListener("wheel", (event) => {
+  if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) { $("chartBody").scrollTop += event.deltaY; event.preventDefault(); }
+}, { passive: false });
+
+// splitter between table and timeline
+(() => {
+  const splitter = $("splitter"), workspace = $("workspace");
+  const setLeft = (px) => {
+    const value = Math.round(Math.min(Math.max(px, 160), workspace.clientWidth - 200)) + "px";
+    workspace.style.setProperty("--left", value);
+    store.set("left", value);
+  };
+  splitter.onpointerdown = (event) => {
+    splitter.setPointerCapture(event.pointerId);
+    splitter.classList.add("dragging");
+    splitter.onpointermove = (move) => setLeft(move.clientX - workspace.getBoundingClientRect().left);
+    splitter.onpointerup = () => { splitter.onpointermove = splitter.onpointerup = null; splitter.classList.remove("dragging"); render({ keepScroll: true }); };
+  };
+  splitter.onkeydown = (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const current = $("tableBody").parentElement.getBoundingClientRect().width;
+    setLeft(current + (event.key === "ArrowRight" ? 24 : -24));
+    render({ keepScroll: true });
+  };
+})();
+
+let resizeTimer;
+window.addEventListener("resize", () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(() => render({ keepScroll: true }), 120); });
+
+document.addEventListener("keydown", (event) => {
+  if (event.target.closest("input, select, textarea") || event.metaKey || event.ctrlKey || event.altKey) return;
+  const levels = ["month", "week", "day"], at = Math.max(levels.indexOf(state.zoom), 0);
+  if (event.key === "t" || event.key === "T") scrollToToday();
+  else if (event.key === "f" || event.key === "F") setZoom("fit");
+  else if (event.key === "+" || event.key === "=") setZoom(levels[Math.min(at + 1, levels.length - 1)]);
+  else if (event.key === "-" || event.key === "_") setZoom(levels[Math.max(at - 1, 0)]);
+  else if (event.key === "Escape") { document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")); $("tip").style.display = "none"; }
+});
+
+// -- pull -------------------------------------------------------------------------------------------------
+async function pull(merge) {
+  const index = state.active, outcome = $("outcome");
+  const button = $("pull");
+  if (button) { button.disabled = true; button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Pulling…'; }
+  outcome.className = "outcome show";
+  outcome.innerHTML = '<span class="meta">Reading Jira and building the new version…</span>';
+  try {
+    const response = await fetch(`/api/gantts/${index}/pull`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Viewer-Token": TOKEN },
+      body: JSON.stringify({ merge }),
+    });
+    const data = await response.json();
+    if (response.ok) showPulled(data);
+    else if (data.can_merge) showUnpushed(data);
+    else outcome.innerHTML = closeButton() + `<h2 class="bad">Pull not done</h2>${esc(data.error)}`;
+  } catch (error) {
+    outcome.innerHTML = closeButton() + `<h2 class="bad">Pull not done</h2>${esc(error.message)}`;
+  }
+  bindClose();
+  await loadTabs();
+  await loadView(index);
+}
+
+const closeButton = () => '<button class="btn close" id="closeOutcome" aria-label="Close">✕</button>';
+function bindClose() { const b = $("closeOutcome"); if (b) b.onclick = () => { $("outcome").className = "outcome"; }; }
+
+function list(rows, format) {
+  if (!rows.length) return "";
+  const shown = rows.slice(0, SHOWN).map((row) => `<li>${format(row)}</li>`).join("");
+  return `<ul>${shown}${rows.length > SHOWN ? `<li>… and ${rows.length - SHOWN} more, listed in the report</li>` : ""}</ul>`;
+}
+
+function showPulled(data) {
+  const s = data.summary;
+  let html = closeButton() + `<h2 class="ok">${esc(s.version)} built on ${esc(s.previous)}</h2>` +
+    `<div>New: <strong>${s.added.length}</strong> · dates moved: <strong>${s.moved.length}</strong> · status changes: <strong>${s.status_changes.length}</strong> · renamed: <strong>${s.renamed.length}</strong> · gone: <strong>${s.gone.length}</strong> · Jira values not applied: <strong>${s.divergences.length}</strong> · baseline “${esc(s.baseline)}”</div>`;
+  if (s.kept_changes.length) html += `<div class="warn">Kept in the .gan, not yet pushed: ${s.kept_changes.length}</div>`;
+  if (s.red.length) html += `<div class="bad" style="margin-top:8px"><strong>To check: blocked or late (${s.red.length})</strong></div>` + list(s.red, ([status, key, name]) => `<strong>${esc(status)}</strong> ${esc(key)} — ${esc(name)}`);
+  if (s.at_risk.length) html += `<div class="warn" style="margin-top:8px"><strong>At risk (${s.at_risk.length})</strong></div>` + list(s.at_risk, ([key, name, reasons]) => `${esc(key)} — ${esc(name)}: <span class="warn">${esc(reasons.join("; "))}</span>`);
+  if (!s.red.length && !s.at_risk.length) html += '<div class="ok" style="margin-top:6px">No issue blocked, late or at risk.</div>';
+  if (data.warning) html += `<div class="warn">${esc(data.warning)}</div>`;
+  html += `<div style="margin-top:8px"><strong>Check the report:</strong> <code>${esc(data.report)}</code></div>` +
+    '<div class="meta">Reopen the file in GanttProject (Project → Open) to plan on the new version.</div>';
+  $("outcome").innerHTML = html;
+}
+
+function showUnpushed(data) {
+  $("outcome").innerHTML = closeButton() + '<h2 class="warn">The latest .gan has planning changes not yet pushed to Jira</h2>' +
+    list(data.changes, (change) => esc(change)) +
+    '<div>Push them first from the terminal (<code>jira-gantt push</code>), or pull keeping them in the new version.</div>' +
+    '<div style="margin-top:8px"><button class="btn" id="merge">Pull keeping my changes (merge)</button></div>';
+  $("merge").onclick = () => { if (confirm("Pull from Jira and keep the changes not yet pushed in the new version?")) pull(true); };
+}
+
+// -- live updates: the server watches the files and tells this page at once --------------------------------
+function listen() {
+  const events = new EventSource("/api/events");
+  events.addEventListener("change", async (event) => {
+    const { index } = JSON.parse(event.data);
+    await loadTabs();
+    if (index === state.active) {
+      await loadView(index);
+      const flash = $("flash");
+      if (flash) { flash.className = "ok"; flash.textContent = `Updated ${new Date().toLocaleTimeString()}`; }
+    } else {
+      delete state.views[index];
+      state.updated.add(index);
+      renderTabs();
+    }
+  });
+}
+
+(async () => {
+  try { await loadTabs(); } catch (error) { showState(`<span class="bad">${esc(error.message)}</span>`); return; }
+  if (!state.tabs.length) { showState("Nothing to show."); return; }
+  await loadView(0);
+  for (const tab of state.tabs.slice(1)) loadView(tab.index);
+  if (!new URLSearchParams(location.search).has("static")) listen();  // ?static: no live updates (screenshots)
+})();
+</script>
+</body>
+</html>

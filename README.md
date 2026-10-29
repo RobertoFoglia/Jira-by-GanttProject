@@ -46,7 +46,18 @@ uv run jira-gantt rollback digital-signature v003 # a new version identical to v
 uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signature"   # change the perimeter
 ```
 
-Plan in GanttProject on the latest version (open it with Project → Open). The `.gan` is the source of truth: a pull
+## Several Gantts at the same time
+
+```bash
+uv run jira-gantt open                            # every stream, each in its own GanttProject instance (macOS)
+uv run jira-gantt open digital-signature streams/digital-signature/history/digital-signature-v002-2026-10-29.gan
+uv run jira-gantt view                            # every stream in the browser, one tab each (http://127.0.0.1:8765)
+```
+
+`view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
+once under the bars, and the PULL button of a tab runs the pull of that stream. The push stays in the terminal.
+
+Plan in GanttProject on the latest version: `streams/<slug>/<slug>-latest.gan` (open it with Project → Open). The `.gan` is the source of truth: a pull
 never overrides the planning of to-do issues, and a pull stops if planning changes were not pushed yet (`--merge` to
 keep them).
 

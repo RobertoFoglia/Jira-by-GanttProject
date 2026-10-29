@@ -2,7 +2,11 @@
 # GanttProject
 Website: https://www.ganttproject.biz/
 Git repository: https://github.com/bardsoftware/ganttproject
-Version in use: **3.4.3396** (installed in `/Applications/GanttProject.app`; source at tag `ganttproject-3.4.3396`).
+Version in use: **3.3.3322** (installed in `/Applications/GanttProject.app`). The 3.4 BETA (3.4.3396) was dropped
+because it was too unstable; the `.gan` schema is still validated with `ganttproject-3.4.xsd`, and the files must open
+in 3.3: verified on 2026-10-28, a `<slug>-latest.gan` (baselines, custom columns, colors, segments) opens in 3.3.3322
+without errors. Several independent instances (`open -n -a GanttProject --args <file>`) open their file at
+start-up without problems (verified 2026-10-29): this is what `jira-gantt open` does.
 
 # Language
 
@@ -105,6 +109,8 @@ dependencies, task names and manual tasks. Therefore:
 | – | New version of an existing stream from Jira, merged with the latest one; list of versions; rollback | `pull [--merge]`, `versions`, `rollback` | done (2026-10-26) |
 | – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
 | – | Automatic weekly baselines; progress report for PMs (ready this week, slips against a baseline, blocked, suspended, at risk, ending in two weeks) | `status [--baseline]` | done (2026-10-26) |
+| – | Several Gantts at the same time: one GanttProject instance per stream (macOS) | `open [SLUG\|PATH…]` | done (2026-10-29) |
+| – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, PULL button per stream. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit) | `view [SLUG\|PATH…] [--port] [--no-browser]` | done (2026-10-29) |
 
 # Technology stack
 
@@ -185,6 +191,7 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 │       │   ├── ganttproject-3.4.xsd
 │       │   └── templates/      Jinja2 report templates
 │       ├── cli/                phase 1: Typer, no logic
+│       ├── viewer/             browser viewer: local server (standard library), no logic; page in resources/viewer/
 │       ├── mcp_server/         phase 2: FastMCP, no logic
 │       └── api/                phase 3: FastAPI, no logic
 ├── tests/
@@ -232,6 +239,8 @@ uv run jira-gantt pull digital-signature [--merge]   # reads Jira and adds a ver
 uv run jira-gantt versions digital-signature  # versions with date, origin, tasks, baselines, pushes
 uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
 uv run jira-gantt status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
+uv run jira-gantt open [digital-signature …]  # each Gantt in its own GanttProject instance; every stream by default
+uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765, one tab each, PULL button
 uv run jira-gantt verify streams/digital-signature/history/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
 uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
 uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation
@@ -251,6 +260,11 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
   only with `--apply`, after the user's confirmation. Every application leaves a log
   `streams/<slug>/history/push-YYYY-MM-DD-vNNN.md` (copied to `<slug>-latest.push.md`, shown in the terminal) (issue, field, Jira value before, value written) and the planning written
   (`.json`), so the next pull knows it is on Jira. Claude never runs `--apply` without the user's explicit request.
+- **The browser viewer can pull, never push.** It listens on 127.0.0.1 only; its single write (`POST …/pull`) needs
+  the session token of the page and a local Host/Origin. Changes not yet pushed stop the pull there too, and the
+  page offers the merge after a confirmation.
+- **One GanttProject instance per file**: `open` and `view` never list the same file twice (two instances on one
+  file overwrite each other's saves).
 - **The `.gan` is the source of truth**: Jira data contradicting the plan in the `.gan` never changes it; it goes into
   the report.
 - **The Jira token lives only in the macOS Keychain**, through `keyring`. Never in the repository, in `export.json`, in

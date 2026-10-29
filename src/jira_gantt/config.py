@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     hours_per_day: int = 8
     jira_timeout_s: float = 20.0
     jira_page_size: int = 50
+    ganttproject_app: Path = Path("/Applications/GanttProject.app")
 
     @property
     def jira_base_url(self) -> str:

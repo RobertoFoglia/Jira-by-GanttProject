@@ -21,11 +21,13 @@ from jira_gantt.jira.errors import JiraError
 from jira_gantt.jira.token import delete_token, save_token
 from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
+from jira_gantt.services.launch import open_in_ganttproject
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
-from jira_gantt.services.pull import pull_stream
+from jira_gantt.services.pull import PullResult, pull_stream
 from jira_gantt.services.push import apply_push, preview_push
 from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
+from jira_gantt.services.targets import resolve_targets
 from jira_gantt.services.versions import list_versions, rollback
 
 SHOWN = 15  # issues listed per section in the terminal; the report has them all
@@ -299,6 +301,73 @@ def status(
     )
     console.print(f"[bold]Check the report:[/bold] {result.latest}")
     console.print(f"  kept in the history: {result.path}")
+
+
+@app.command("open")
+def open_command(
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(help="Streams (slug) or .gan files; every stream of the streams folder by default."),
+    ] = None,
+) -> None:
+    """Opens each Gantt in its own GanttProject instance, to look at several at the same time (macOS)."""
+    settings = _settings()
+    with _errors():
+        found = resolve_targets(StreamStore(settings.streams_dir), targets or [])
+        launched = open_in_ganttproject(found, settings.ganttproject_app)
+    for item in launched:
+        todo = "" if item.opened else "  → in the new window: Project → Open this file"
+        console.print(f"  [bold]{item.target.label}[/bold]: {item.target.path}{todo}")
+    console.print(f"{len(launched)} GanttProject instances started.")
+    console.print("One instance per file; after a pull, reopen the file in its instance (Project → Open).")
+
+
+@app.command("view")
+def view(
+    targets: Annotated[
+        list[str] | None,
+        typer.Argument(help="Streams (slug) or .gan files; every stream of the streams folder by default."),
+    ] = None,
+    port: Annotated[int, typer.Option(help="Local port of the viewer (127.0.0.1 only).")] = 8765,
+    browser: Annotated[bool, typer.Option("--browser/--no-browser", help="Open the page in the browser.")] = True,
+) -> None:
+    """Shows the Gantts in the browser, one tab each, refreshed as soon as a file is saved; PULL button per stream."""
+    import webbrowser
+
+    from jira_gantt.viewer.server import Viewer, make_server, serve
+
+    settings = _settings()
+    store = StreamStore(settings.streams_dir)
+    with _errors():
+        found = resolve_targets(store, targets or [])
+
+    def pull_from_browser(slug: str, merge: bool) -> PullResult:
+        with open_client(settings) as client:
+            return pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
+
+    def pulled(result: PullResult) -> None:
+        s = result.summary
+        console.print(
+            f"[bold]{result.definition.name}[/bold]: {s.version} built on {s.previous} (pull from the browser)"
+        )
+        console.print(f"  [bold]Check the report:[/bold] {result.latest_report}")
+
+    viewer = Viewer(found, store, pull=pull_from_browser, today=clock.today, on_pull=pulled)
+    try:
+        server = make_server(viewer, port)
+    except OSError as exc:
+        console.print(f"[red]Error:[/red] port {port} not available ({exc.strerror}): use --port")
+        raise typer.Exit(1) from exc
+    url = f"http://127.0.0.1:{server.server_port}/"
+    for target in found:
+        console.print(f"  [bold]{target.label}[/bold]: {target.path}")
+    console.print(f"Viewer on {url} — the tabs refresh when a file is saved. Ctrl+C to stop.")
+    if browser:
+        webbrowser.open(url)
+    try:
+        serve(viewer, server)
+    except KeyboardInterrupt:
+        console.print("Viewer stopped.")
 
 
 @app.command("versions")
