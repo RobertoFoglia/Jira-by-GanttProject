@@ -1,38 +1,14 @@
 """The viewer server for real, on a free local port. Requests go through urllib: respx only fakes Jira (httpx)."""
 
 import json
-import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
-from datetime import date
 from typing import Any
 
-import pytest
-
-from jira_gantt.config import Settings
-from jira_gantt.jira.client import JiraClient
-from jira_gantt.services.pull import PullResult, pull_stream
 from jira_gantt.services.streams import StreamStore
-from jira_gantt.services.targets import resolve_targets
-from jira_gantt.viewer.server import Viewer, make_server, serve
-from tests.unit.test_pull import LATER, edit_by_hand
-
-
-@pytest.fixture
-def viewer(store: StreamStore, client: JiraClient, settings: Settings) -> Iterator[Viewer]:
-    def pull(slug: str, merge: bool) -> PullResult:
-        return pull_stream(slug, client=client, settings=settings, now=LATER, merge=merge)
-
-    gan = store.latest("digital-signature").gan
-    targets = [*resolve_targets(store, ["digital-signature"]), *resolve_targets(store, [str(gan)])]
-    viewer = Viewer(targets, store, pull=pull, today=lambda: date(2026, 10, 29), interval=0.02)
-    server = make_server(viewer, 0)
-    thread = threading.Thread(target=serve, args=(viewer, server), daemon=True)
-    thread.start()
-    yield viewer
-    server.shutdown()
-    thread.join(5)
+from jira_gantt.services.targets import Target
+from jira_gantt.viewer.server import Viewer
+from tests.unit.test_pull import edit_by_hand
 
 
 def call(viewer: Viewer, path: str, *, data: dict[str, Any] | None = None, **headers: str) -> tuple[int, Any]:
@@ -66,6 +42,14 @@ def test_page_tabs_and_views(viewer: Viewer) -> None:
     assert status == 200 and view["title"] == "Digital signature" and view["tasks"]
     assert call(viewer, "/api/gantts/7")[0] == 404
     assert call(viewer, "/api/other")[0] == 404
+
+
+def test_static_files_of_the_page_only(viewer: Viewer) -> None:
+    status, script = call(viewer, "/static/js/app.js")
+    assert status == 200 and "import" in script
+    assert call(viewer, "/static/viewer.css")[0] == 200
+    for path in ("/static/../server.py", "/static/js/../../viewer/server.py", "/static/js/missing.js", "/static/x.py"):
+        assert call(viewer, path)[0] == 404, path
 
 
 def test_only_local_pages_may_call(viewer: Viewer) -> None:
@@ -102,3 +86,21 @@ def test_a_save_is_announced_at_once(viewer: Viewer, store: StreamStore) -> None
         lines = [events.readline() for _ in range(2)]
     assert lines[0] == b"event: change\n"
     assert json.loads(lines[1].removeprefix(b"data: "))["index"] in (0, 1)  # the link and the file it points to
+
+
+def test_edit_opens_the_latest_file_once_per_click(viewer: Viewer, store: StreamStore, opened: list[Target]) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    assert call(viewer, "/api/gantts/0/edit", data={})[0] == 403  # no token
+    status, answer = call(viewer, "/api/gantts/0/edit", data={}, **token)
+    assert status == 200 and [t.path for t in opened] == [store.latest_link("digital-signature").absolute()]
+    status, answer = call(viewer, "/api/gantts/0/edit", data={}, **token)
+    assert status == 409 and answer["can_repeat"] and "already started" in answer["error"]
+    assert call(viewer, "/api/gantts/0/edit", data={"again": True}, **token)[0] == 200
+    assert len(opened) == 2
+
+
+def test_edit_never_opens_an_older_version(viewer: Viewer, store: StreamStore, opened: list[Target]) -> None:
+    viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
+    status, answer = call(viewer, "/api/gantts/1/edit", data={}, **{"X-Viewer-Token": viewer.token})
+    assert status == 400 and "never changed" in answer["error"] and opened == []
+    assert call(viewer, "/api/gantts")[1][1]["editable"] is False

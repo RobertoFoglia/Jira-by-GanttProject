@@ -21,7 +21,7 @@ from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, columns, notes, validate
 from jira_gantt.gan.assignment import assignee_of, ensure_resource, set_assignee
-from jira_gantt.gan.builder import GanDocument, week_baseline
+from jira_gantt.gan.builder import RESOURCES_FIELD, GanDocument, add_view_column, week_baseline
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
     FLAG_NOTE_TITLE,
@@ -89,6 +89,7 @@ class PullSummary:
     red: list[tuple[str, str, str]] = field(default_factory=list)
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    columns_added: list[str] = field(default_factory=list)  # names of the columns added to the task table
 
 
 @dataclass(frozen=True)
@@ -130,6 +131,12 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
     )
     updated = _Updater(gan.copy(), definition, fetched, plan, calendar, today, settings.jira_base_url, summary)
     updated.apply(client, {(c.key, c.field) for c in unexported}, version.number, now, _pull_times(store, slug))
+    previous = latest.read_record()
+    columns_added = list(previous.columns_added) if previous else []
+    if RESOURCES_FIELD[0] not in columns_added:  # once per stream: hidden by hand later, it stays hidden
+        if add_view_column(updated.gan.project, *RESOURCES_FIELD):
+            summary.columns_added.append(RESOURCES_FIELD[1])
+        columns_added.append(RESOURCES_FIELD[0])
     document = GanDocument(updated.gan.tree)
     errors = validate(document.tree)
     if errors:
@@ -159,6 +166,7 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
             origin=Origin.PULL,
             now=now,
             source=latest.number,
+            columns_added=columns_added,
         ),
     )
     warning = store.publish_latest(slug, version)

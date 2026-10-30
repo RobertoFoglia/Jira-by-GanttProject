@@ -89,7 +89,7 @@ dependencies, task names and manual tasks. Therefore:
 | Dates from the Jira history | read for **every** issue (suspended statuses are in the *new* category). Start = **first transition to an in-progress or in-review status**. **End of a closed issue = first transition to a ready status (Approved)**, then released, then the resolution date: Jira rewrites the resolution date on release, which can be months later. Released is only information ("Released on" column). In-progress issues: from the start until the start date plus the remaining estimate. Dependencies do not move issues already started or closed. "Under review since" = start of the current review |
 | % complete | 100 for ready, released and discarded issues; otherwise spent / (spent + remaining) from Jira time tracking (at most 99); summaries average their children weighted by duration |
 | Baselines | always kept. Created by the application: "Stream created" and "Week YYYY-Www" at creation; "Before pull YYYY-MM-DD HH:MM" at every pull (dates of the previous version; the names without a time written by older versions, "Before pull YYYY-MM-DD" and "… (n)", are renamed with the time of their pull, from the `.plan.json`); "Week YYYY-Www" **automatically at the first pull of each ISO week** (the updated dates: the reference for the weeks after). GanttProject shows one baseline at a time |
-| Jira columns in the `.gan` | Jira ID (the issue key, e.g. PROJ-123), Type, Status, Assignee, Story points, Jira due date, Estimate source, Jira estimate (days), In progress since, Under review since, Released on, Segment of: `tpc0`…`tpc11`. New columns are always **appended at the end**, so existing ids never change. Visible by default, in this order: Jira ID, Name, Notes (`tpd15`), Duration (`tpd6`), Begin date, End date, Status, Assignee. Default GanttProject columns (`tpd0`…`tpd18`, `TaskDefaultColumn`) can be shown in the view without a `taskproperty` definition |
+| Jira columns in the `.gan` | Jira ID (the issue key, e.g. PROJ-123), Type, Status, Assignee, Story points, Jira due date, Estimate source, Jira estimate (days), In progress since, Under review since, Released on, Segment of: `tpc0`…`tpc11`. New columns are always **appended at the end**, so existing ids never change. Visible by default, in this order: Jira ID, Name, Notes (`tpd15`), Duration (`tpd6`), Begin date, End date, Status, Assignee, Resources (`tpd13`). Default GanttProject columns (`TaskDefaultColumn`, verified in 3.3: `tpd0` type … `tpd12` cost, `tpd13` resources, `tpd14` color, `tpd15` notes) can be shown in the view without a `taskproperty` definition. Columns added later to existing streams (Resources) are added **once**, at the next pull, and recorded in `columns_added` of the `.plan.json`: hidden by hand afterwards, they are never added again |
 | Bar colors | from the **issue status** (`gan/colors.py`), first matching rule: **green** `#43A047` closed (always wins) → **red** `#E53935` blocked (status "blocked/bloccato/impedito", or an in-progress issue with an open "is blocked by" in the stream; for a to-do issue that link is just the dependency) or late (last day after the Jira due date, or already past) → **blue** `#1E88E5` in progress or in review → **grey** `#9E9E9E` to do or suspended. Light grey `#CFD8DC` for groups without an issue, discarded issues and issues no longer in Jira. The phases come from the stream workflow. "Today" = date of the version. **At risk has no color**: the reasons (to estimate; Jira due date within 5 working days) go into the **task note**, which starts with "At risk (computed on YYYY-MM-DD):". Legend, red issues and at-risk issues with their reasons in the `.diff.md`. In `update` the color is recomputed only if it is still a palette color: a color chosen by hand in GanttProject wins |
 | Red flag | an open issue flagged on Jira (`Flagged`, e.g. "Impedimento") is **red** (blocked) and its note gets "Flagged (<value>) since YYYY-MM-DD: <flag comment>" in the application section; when the flag is removed the line disappears. The pull report lists flags added and removed; flags left on closed issues are ignored and listed as warnings |
 | Suspensions | periods in a suspended status (from the history: from entering it to the next transition) split the issue into **segments**: the issue task becomes a summary of "<key> part 1", "part 2"…, without a Jira ID but with the "Segment of" column, linked finish-to-start with a lag equal to the pause, so the pause stays empty. An open suspension lasts until the start date of the run, then the remaining work resumes. Segments have the status color of the issue (not lateness); allocations go on the segments; the note lists "Suspended since …" or "Suspended … → …". They belong to the application: every pull rewrites them, reusing their ids |
@@ -110,7 +110,7 @@ dependencies, task names and manual tasks. Therefore:
 | – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
 | – | Automatic weekly baselines; progress report for PMs (ready this week, slips against a baseline, blocked, suspended, at risk, ending in two weeks) | `status [--baseline]` | done (2026-10-26) |
 | – | Several Gantts at the same time: one GanttProject instance per stream (macOS) | `open [SLUG\|PATH…]` | done (2026-10-29) |
-| – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, PULL button per stream. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit) | `view [SLUG\|PATH…] [--port] [--no-browser]` | done (2026-10-29) |
+| – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, PULL button per stream. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit). Sorting by column inside the hierarchy (Shift+click for more columns), a filter field per column (text contains/`=`/`!`; numbers `>5`, `2..5`; dates `2026-10`, `a..b`; ancestors kept, dimmed), Tasks / Resources switch (resource load per working day like GanttProject: under 100%, 100%, overloaded), **Edit in GanttProject** button (the latest version only, one instance per file, confirmation for a second one); sort, filters, columns and mode remembered per file in the browser | `view [SLUG\|PATH…] [--port] [--no-browser]` | done (2026-10-29) |
 
 # Technology stack
 
@@ -125,7 +125,8 @@ dependencies, task names and manual tasks. Therefore:
 | Working days | **holidays** (`holidays.country_holidays("IT", language="en_US")`) |
 | Topological order and cycles | `graphlib.TopologicalSorter` (standard library) |
 | Differences report | **Jinja2** (templates in `src/jira_gantt/resources/templates/`) |
-| Tests | **pytest**, **syrupy** (snapshots of the `.gan` files), pytest-cov |
+| Tests | **pytest**, **syrupy** (snapshots of the `.gan` files), pytest-cov; **Playwright** for the viewer page, driving the Google Chrome installed on the Mac (`channel="chrome"`: no browser download; the tests are skipped without Chrome) |
+| Viewer page | plain HTML, CSS and **ES modules** in `resources/viewer/` (no framework, no CDN: works offline), served by the viewer server under `/static/` |
 | Quality | **ruff** (lint and formatting), **mypy** |
 | Our MCP server (phase 2) | **FastMCP**, included in the Python `mcp` SDK |
 | REST API (phase 3) | **FastAPI** (generated OpenAPI, same Pydantic models), SSE for long operations |
@@ -189,7 +190,9 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 │       ├── jira/               Jira access and token in the Keychain (keyring)
 │       ├── resources/          package data, read with importlib.resources:
 │       │   ├── ganttproject-3.4.xsd
-│       │   └── templates/      Jinja2 report templates
+│       │   ├── templates/      Jinja2 report templates
+│       │   └── viewer/         the viewer page: index.html, viewer.css, js/ (app, state, util, toolbar, table,
+│       │                       chart, interact, pull: one ES module each)
 │       ├── cli/                phase 1: Typer, no logic
 │       ├── viewer/             browser viewer: local server (standard library), no logic; page in resources/viewer/
 │       ├── mcp_server/         phase 2: FastMCP, no logic
@@ -197,7 +200,8 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 ├── tests/
 │   ├── conftest.py             shared fixtures (in-memory Keychain, fake Jira)
 │   ├── unit/                   one test file per core module
-│   └── integration/            CLI with typer.testing.CliRunner (later MCP and API), with syrupy snapshots
+│   └── integration/            CLI with typer.testing.CliRunner (later MCP and API), with syrupy snapshots;
+│                               viewer server (HTTP) and viewer page (Playwright)
 └── streams/                    one folder per stream, ignored by git (versioned history, local only)
     └── <slug>/
         ├── stream.toml         name, description, Jira perimeter, start date
@@ -240,7 +244,7 @@ uv run jira-gantt versions digital-signature  # versions with date, origin, task
 uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
 uv run jira-gantt status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
 uv run jira-gantt open [digital-signature …]  # each Gantt in its own GanttProject instance; every stream by default
-uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765, one tab each, PULL button
+uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765, one tab each, PULL button; Ctrl+C stops it
 uv run jira-gantt verify streams/digital-signature/history/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
 uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
 uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation

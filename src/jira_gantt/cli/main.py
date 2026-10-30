@@ -27,7 +27,7 @@ from jira_gantt.services.pull import PullResult, pull_stream
 from jira_gantt.services.push import apply_push, preview_push
 from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
-from jira_gantt.services.targets import resolve_targets
+from jira_gantt.services.targets import Target, resolve_targets
 from jira_gantt.services.versions import list_versions, rollback
 
 SHOWN = 15  # issues listed per section in the terminal; the report has them all
@@ -352,7 +352,13 @@ def view(
         )
         console.print(f"  [bold]Check the report:[/bold] {result.latest_report}")
 
-    viewer = Viewer(found, store, pull=pull_from_browser, today=clock.today, on_pull=pulled)
+    def edit_from_browser(target: Target) -> None:
+        open_in_ganttproject([target], settings.ganttproject_app)
+        console.print(f"[bold]{target.label}[/bold]: opened in GanttProject from the browser")
+
+    viewer = Viewer(
+        found, store, pull=pull_from_browser, today=clock.today, on_pull=pulled, edit=edit_from_browser, now=clock.now
+    )
     try:
         server = make_server(viewer, port)
     except OSError as exc:

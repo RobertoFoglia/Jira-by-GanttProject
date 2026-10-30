@@ -83,7 +83,16 @@ def planning_changes(current: dict[str, PlannedTask], base: dict[str, PlannedTas
     return changes
 
 
-def record_for(gan: GanFile, *, slug: str, version: int, origin: Origin, now: datetime, source: int | None) -> bytes:
+def record_for(
+    gan: GanFile,
+    *,
+    slug: str,
+    version: int,
+    origin: Origin,
+    now: datetime,
+    source: int | None,
+    columns_added: list[str] | None = None,
+) -> bytes:
     record = VersionRecord(
         stream=slug,
         version=version,
@@ -91,6 +100,7 @@ def record_for(gan: GanFile, *, slug: str, version: int, origin: Origin, now: da
         created_at=now,
         source_version=source,
         tasks=planning_state(gan),
+        columns_added=columns_added or [],
     )
     return record.model_dump_json(indent=2).encode("utf-8")
 
@@ -125,6 +135,7 @@ class RollbackResult:
 def rollback(store: StreamStore, slug: str, label: str, now: datetime) -> RollbackResult:
     """Adds a new version identical to an older one; nothing is deleted."""
     source = store.version(slug, label)
+    columns_added = _columns_added(store, slug)  # before the new version exists
     target = store.next_version(slug, now.date())
     gan = read_gan(source.gan)
     write_new(target.gan, source.gan.read_bytes())
@@ -132,9 +143,23 @@ def rollback(store: StreamStore, slug: str, label: str, now: datetime) -> Rollba
         write_new(target.snapshot, source.snapshot.read_bytes())
     write_new(
         target.record,
-        record_for(gan, slug=slug, version=target.number, origin=Origin.ROLLBACK, now=now, source=source.number),
+        record_for(
+            gan,
+            slug=slug,
+            version=target.number,
+            origin=Origin.ROLLBACK,
+            now=now,
+            source=source.number,
+            columns_added=columns_added,
+        ),
     )
     report = f"# {slug} — {target.label} of {target.day.isoformat()}\n\nRollback: copy of {source.label}.\n"
     write_new(target.report, report.encode("utf-8"))
     warning = store.publish_latest(slug, target)
     return RollbackResult(target, store.latest_link(slug), warning)
+
+
+def _columns_added(store: StreamStore, slug: str) -> list[str]:
+    """The columns already added once to the task table, as recorded by the latest version."""
+    record = store.latest(slug).read_record()
+    return list(record.columns_added) if record else []

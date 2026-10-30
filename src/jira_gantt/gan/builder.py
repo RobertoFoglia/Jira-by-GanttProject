@@ -33,6 +33,8 @@ def week_baseline(day: date) -> str:
 
 DURATION_COLUMN = "tpd6"  # TaskDefaultColumn.DURATION
 NOTES_COLUMN = "tpd15"  # TaskDefaultColumn.NOTES
+RESOURCES_COLUMN = "tpd13"  # TaskDefaultColumn.RESOURCES: the resources allocated to the task
+RESOURCES_FIELD = (RESOURCES_COLUMN, "Resources", 160)
 
 DEFAULT_TASK_PROPERTIES = (
     ("tpd0", "type", "icon"),
@@ -147,6 +149,7 @@ class _Builder:
             ("tpd5", "End date", 100),
             (self.columns[columns.STATUS], columns.STATUS, 110),
             (self.columns[columns.ASSIGNEE], columns.ASSIGNEE, 140),
+            RESOURCES_FIELD,
         ]
         for order, (field_id, name, width) in enumerate(visible):
             etree.SubElement(gantt, "field", id=field_id, name=name, width=str(width), order=str(order))
@@ -251,3 +254,13 @@ class _Builder:
                     "load": "100.0",
                 },
             )
+
+
+def add_view_column(project: etree._Element, field_id: str, name: str, width: int) -> bool:
+    """Appends a column to the GanttProject task table (`<view id="gantt-chart">`) if it is not there yet."""
+    view = project.find("view[@id='gantt-chart']")
+    if view is None or view.find(f"field[@id='{field_id}']") is not None:
+        return False
+    order = max((int(f.get("order", "0")) for f in view.findall("field")), default=-1) + 1
+    etree.SubElement(view, "field", id=field_id, name=name, width=str(width), order=str(order))
+    return True

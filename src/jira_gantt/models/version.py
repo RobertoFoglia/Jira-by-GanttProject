@@ -30,6 +30,10 @@ class VersionRecord(BaseModel):
     created_at: datetime
     source_version: int | None = Field(default=None, description="The version a pull or a rollback started from.")
     tasks: dict[str, PlannedTask] = Field(default_factory=dict, description="Planning by Jira ID.")
+    columns_added: list[str] = Field(
+        default_factory=list,
+        description="Columns the application added once to the task table (e.g. tpd13, Resources): never again.",
+    )
 
 
 class PushRecord(BaseModel):

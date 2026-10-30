@@ -1,3 +1,4 @@
+import json
 from datetime import date, datetime
 from pathlib import Path
 
@@ -296,3 +297,31 @@ def test_people_of_the_projects_become_resources(
     result = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
     assert result.summary.resources_added == ["Mario Rossini"]
     assert "## New resources (1)" in store.latest("digital-signature").report.read_text(encoding="utf-8")
+
+
+def view_columns(path: Path) -> list[str]:
+    return [f.get("id", "") for f in etree.parse(str(path)).getroot().findall("view[@id='gantt-chart']/field")]
+
+
+def test_the_resources_column_is_added_once(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    created = store.latest("digital-signature")
+    assert "tpd13" in view_columns(created.gan)  # a new stream has it
+    # a version written before the column existed: no column, no record of it
+    text = created.gan.read_text().replace('<field id="tpd13" name="Resources" width="160" order="8"/>', "")
+    created.gan.write_text(text)
+    record = json.loads(created.record.read_text())
+    created.record.write_text(json.dumps({**record, "columns_added": []}))
+    first = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    assert view_columns(first.gan.gan).count("tpd13") == 1
+    assert first.summary.columns_added == ["Resources"]
+    assert "Columns added to the task table" in first.gan.report.read_text()
+    # hidden by hand in GanttProject: never added again
+    text = first.gan.gan.read_text()
+    first.gan.gan.write_text(text.replace('<field id="tpd13" name="Resources" width="160" order="8"/>', ""))
+    second = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11))
+    assert "tpd13" not in view_columns(second.gan.gan) and second.summary.columns_added == []
+    copy = rollback(store, "digital-signature", "v002", LATER.replace(hour=12)).version
+    record = copy.read_record()
+    assert record is not None and record.columns_added == ["tpd13"]

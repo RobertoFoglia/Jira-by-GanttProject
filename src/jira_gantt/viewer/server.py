@@ -2,21 +2,24 @@
 
 - A watcher thread follows every file (the resolved link and its modification time) and tells the open pages at
   once, through Server-Sent Events (`/api/events`): a save in GanttProject or a pull refreshes the tab.
-- The only write is the PULL button (`POST /api/gantts/<i>/pull`), which runs the same pull as the CLI. The push is
-  never available here. The POST needs the session token of the page and a local Host/Origin, so another web page
+- The PULL button (`POST /api/gantts/<i>/pull`) runs the same pull as the CLI; the EDIT button
+  (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version. The push is
+  never available here. Every POST needs the session token of the page and a local Host/Origin, so another web page
   cannot trigger it.
 """
 
 import json
+import re
 import secrets
 import socketserver
 import threading
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import date
+from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from lxml import etree
@@ -30,9 +33,12 @@ from jira_gantt.services.targets import Target, resolve_targets
 from jira_gantt.services.view import gantt_view, revision
 
 WATCH_INTERVAL_S = 0.25
+_STATIC = re.compile(r"^(viewer\.css|js/[a-z]+\.js)$")  # the only files served from resources/viewer/
+_CONTENT_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 KEEPALIVE_S = 15.0
 
 PullFunction = Callable[[str, bool], PullResult]  # (slug, merge) → result
+EditFunction = Callable[[Target], object]  # opens the file in GanttProject
 
 
 class Viewer:
@@ -46,6 +52,8 @@ class Viewer:
         pull: PullFunction,
         today: Callable[[], date],
         on_pull: Callable[[PullResult], None] | None = None,
+        edit: EditFunction | None = None,
+        now: Callable[[], datetime] = datetime.now,
         interval: float = WATCH_INTERVAL_S,
     ) -> None:
         self.targets = list(targets)
@@ -53,6 +61,9 @@ class Viewer:
         self.pull_function = pull
         self.today = today
         self.on_pull = on_pull
+        self.edit_function = edit
+        self.now = now
+        self.edited: dict[Path, datetime] = {}  # files opened in GanttProject from this page, and when
         self.interval = interval
         self.token = secrets.token_urlsafe(24)
         self.revisions = [revision(target) for target in self.targets]
@@ -128,6 +139,14 @@ def _page(token: str) -> bytes:
     return html.replace("__VIEWER_TOKEN__", token).encode("utf-8")
 
 
+def _static(path: str) -> bytes | None:
+    """A stylesheet or a script module of the page, or None for any other path."""
+    if not _STATIC.match(path):
+        return None
+    resource = resources.files("jira_gantt").joinpath("resources/viewer", *path.split("/"))
+    return resource.read_bytes() if resource.is_file() else None
+
+
 def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
     class Handler(BaseHTTPRequestHandler):
         server_version = "jira-gantt-viewer"
@@ -176,6 +195,9 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._json(HTTPStatus.OK, [_tab(i, viewer.target(i)) for i in range(len(viewer.targets))])
             if parts == ["api", "events"]:
                 return self._events()
+            if parts[0] == "static" and (content := _static("/".join(parts[1:]))) is not None:
+                suffix = "." + parts[-1].rsplit(".", 1)[-1]
+                return self._send(HTTPStatus.OK, content, _CONTENT_TYPES[suffix])
             if len(parts) == 3 and parts[:2] == ["api", "gantts"] and (index := self._index(parts[2])) is not None:
                 return self._view(index)
             return self._error(HTTPStatus.NOT_FOUND, "not found")
@@ -185,14 +207,38 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.FORBIDDEN, "missing or wrong viewer token")
             parts = self.path.strip("/").split("/")
             index = self._index(parts[2]) if len(parts) == 4 and parts[:2] == ["api", "gantts"] else None
-            if index is None or parts[3] != "pull":
+            if index is None or parts[3] not in ("pull", "edit"):
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid JSON")
+            if parts[3] == "edit":
+                return self._edit(index, bool(body.get("again", False)))
             self._pull(index, bool(body.get("merge", False)))
+
+        def _edit(self, index: int, again: bool) -> None:
+            target = viewer.target(index)
+            if viewer.edit_function is None:
+                return self._error(HTTPStatus.NOT_IMPLEMENTED, "opening GanttProject is not available here")
+            if not target.editable:
+                return self._error(HTTPStatus.BAD_REQUEST, "an older version: older versions are never changed")
+            resolved = target.path.resolve()
+            started = viewer.edited.get(resolved)
+            if started is not None and not again:
+                return self._error(
+                    HTTPStatus.CONFLICT,
+                    f"GanttProject was already started on this file at {started:%H:%M}",
+                    started_at=f"{started:%H:%M}",
+                    can_repeat=True,
+                )
+            try:
+                viewer.edit_function(target)
+            except StreamError as exc:
+                return self._error(HTTPStatus.BAD_GATEWAY, str(exc))
+            viewer.edited[resolved] = viewer.now()
+            self._json(HTTPStatus.OK, {"file": str(target.path)})
 
         def _view(self, index: int) -> None:
             try:
@@ -261,4 +307,5 @@ def _tab(index: int, target: Target) -> dict[str, object]:
         "version": target.version,
         "file": str(target.path),
         "can_pull": target.slug is not None,
+        "editable": target.editable,
     }

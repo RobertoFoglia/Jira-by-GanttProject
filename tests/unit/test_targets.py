@@ -2,10 +2,14 @@ from pathlib import Path
 
 import pytest
 
+from jira_gantt.config import Settings
+from jira_gantt.jira.client import JiraClient
 from jira_gantt.models.stream import Perimeter, StreamDefinition
+from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.targets import resolve_targets
 from tests.conftest import NOW
+from tests.unit.test_pull import LATER
 
 
 def test_a_slug_is_the_latest_link(store: StreamStore) -> None:
@@ -44,3 +48,14 @@ def test_wrong_arguments(store: StreamStore, arg: str, message: str) -> None:
 def test_no_streams_at_all(tmp_path: Path) -> None:
     with pytest.raises(StreamError, match="no stream"):
         resolve_targets(StreamStore(tmp_path / "streams"), [])
+
+
+def test_only_the_latest_version_is_editable(store: StreamStore, client: JiraClient, settings: Settings) -> None:
+    first = store.latest("digital-signature").gan
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    latest = store.latest("digital-signature").gan
+    targets = resolve_targets(store, [str(first), str(latest), "digital-signature"])
+    assert [t.editable for t in targets] == [False, True]  # the link and the latest file are one target
+    outside = first.parent.parent.parent.parent / "mine.gan"
+    outside.write_bytes(first.read_bytes())
+    assert resolve_targets(store, [str(outside)])[0].editable  # a file of the user, outside the streams

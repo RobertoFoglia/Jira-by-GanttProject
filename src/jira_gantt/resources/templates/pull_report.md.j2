@@ -8,6 +8,9 @@ Pull from Jira into stream `{{ s.slug }}`: new version built on {{ s.previous }}
 - **Weekly baseline**: "{{ s.week_baseline }}" (the reference to compare the next weeks with)
 {% endif %}
 - **Issues in the Gantt**: {{ s.total }}
+{% if s.columns_added %}
+- **Columns added to the task table**: {{ s.columns_added | join(", ") }} (hide them in GanttProject if you do not want them: they are never added again)
+{% endif %}
 
 ## New issues ({{ s.added | length }})
 

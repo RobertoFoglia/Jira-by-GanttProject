@@ -10,6 +10,7 @@ from pathlib import Path
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, build_gan, validate
+from jira_gantt.gan.builder import RESOURCES_COLUMN
 from jira_gantt.gan.reader import parse_tree
 from jira_gantt.jira.client import JiraClient
 from jira_gantt.models.snapshot import JiraSnapshot
@@ -106,6 +107,7 @@ def create_stream(
         origin=Origin.CREATE,
         now=now,
         source=None,
+        columns_added=[RESOURCES_COLUMN],  # already in the table of a new stream
     )
     write_new(version.record, record)
     warning = store.publish_latest(definition.slug, version)

@@ -1,0 +1,305 @@
+"""The viewer page in a real browser (Playwright, the Google Chrome installed on the machine: nothing to download).
+
+Skipped where Chrome is not installed. The server is the real one, with the fake Jira behind the PULL button.
+"""
+
+import re
+from collections.abc import Iterator
+
+import pytest
+from playwright.sync_api import Browser, ConsoleMessage, Error, Page, expect, sync_playwright
+
+from jira_gantt.services.streams import StreamStore
+from jira_gantt.services.targets import Target
+from jira_gantt.viewer.server import Viewer
+from tests.unit.test_pull import edit_by_hand
+from tests.unit.test_view import overload
+
+ROW = 32  # --row in viewer.css
+
+
+@pytest.fixture(scope="module")
+def browser() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        try:
+            browser = playwright.chromium.launch(channel="chrome", headless=True)
+        except Error as exc:
+            pytest.skip(f"Google Chrome not available: {exc.message.splitlines()[0]}")
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def page(browser: Browser, viewer: Viewer) -> Iterator[Page]:
+    context = browser.new_context(viewport={"width": 1400, "height": 800})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    expected = "status of 409"  # the answer to a pull stopped by changes not yet pushed: shown in the page
+
+    def console(message: ConsoleMessage) -> None:
+        if message.type == "error" and expected not in message.text:
+            errors.append(message.text)
+
+    page.on("console", console)
+    page.goto(f"http://127.0.0.1:{viewer.port}/")
+    page.wait_for_selector("#chartSvg .bar")
+    yield page
+    context.close()
+    assert errors == []  # no script error in any test
+
+
+def test_the_columns_and_the_bars(page: Page) -> None:
+    headers = page.locator("#tableHead .th").all_inner_texts()
+    assert headers == [
+        "Jira ID",
+        "Name",
+        "Notes",
+        "Duration",
+        "Begin date",
+        "End date",
+        "Status",
+        "Assignee",
+        "Resources",
+    ]
+    rows = page.locator("#tableBody .trow").count()
+    assert page.locator("#chartSvg .bar").count() == rows
+    labels = page.locator("#chartSvg .bar-label.sticky").all_text_contents()
+    assert labels and all(re.fullmatch(r"\S+  \d+%", label) for label in labels)  # Day zoom: key and % in every bar
+    assert any(label.startswith("FD-3  ") for label in labels)
+    expect(page.locator("#status")).to_contain_text("Jira read on 2026-10-22 10:30")
+
+
+def test_the_highlighted_row_crosses_table_and_timeline(page: Page) -> None:
+    page.locator("#tableBody .trow").nth(2).hover()
+    band = page.locator("#hoverBand")
+    expect(band).to_have_attribute("visibility", "visible")
+    expect(band).to_have_attribute("y", str(2 * ROW))
+    expect(page.locator("#tableBody .trow").nth(2)).to_have_class(re.compile(r"\bhover\b"))
+    page.locator("#chartSvg .bar").nth(4).hover()
+    expect(band).to_have_attribute("y", str(4 * ROW))
+    expect(page.locator("#tableBody .trow").nth(4)).to_have_class(re.compile(r"\bhover\b"))
+    page.locator("#chartSvg .bar").nth(4).click()
+    expect(page.locator("#tableBody .trow").nth(4)).to_have_class(re.compile(r"\bselected\b"))
+    expect(page.locator("#selectBand")).to_have_attribute("visibility", "visible")
+
+
+def test_columns_menu_and_its_memory(page: Page) -> None:
+    page.click("#columnsButton")
+    page.locator("#columnsMenu label", has_text="Story points").locator("input").check()
+    expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(1)
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(1)  # remembered in the browser
+    page.click("#columnsButton")
+    page.click("#resetColumns")
+    expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(0)
+
+
+def test_several_baselines_at_once(page: Page) -> None:
+    one = page.locator("#chartSvg rect.baseline").count()
+    page.click("#baselinesButton")
+    for box in page.locator("#baselinesMenu input").all():
+        box.check()
+    assert page.locator("#chartSvg rect.baseline").count() == 2 * one  # "Stream created" and "Week 2026-W43"
+
+
+def test_fit_zoom_and_collapse(page: Page) -> None:
+    page.click("[data-zoom=fit]")
+    svg = page.locator("#chartSvg").bounding_box()
+    body = page.locator("#chartBody").bounding_box()
+    assert svg is not None and body is not None and svg["width"] <= body["width"] + 1
+    rows = page.locator("#tableBody .trow").count()
+    page.locator("#tableBody .caret[data-toggle]").first.click()
+    assert page.locator("#tableBody .trow").count() < rows
+
+
+def test_tabs_with_the_keyboard(page: Page) -> None:
+    page.locator("#tab-0").focus()
+    page.keyboard.press("ArrowRight")
+    expect(page.locator("#tab-1")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#toolbar")).to_contain_text("Read-only file")  # a file given by path: no PULL
+
+
+def test_a_save_in_ganttproject_refreshes_the_page(page: Page, store: StreamStore) -> None:
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", name="Renamed in GanttProject")
+    expect(page.locator("#tableBody")).to_contain_text("Renamed in GanttProject", timeout=5000)
+    expect(page.locator("#flash")).to_contain_text("Updated")
+
+
+def test_pull_from_the_page(page: Page) -> None:
+    page.click("#pull")
+    expect(page.locator("#outcome")).to_contain_text("v002 built on v001", timeout=10000)
+    expect(page.locator("#outcome")).to_contain_text("digital-signature-latest.diff.md")
+    expect(page.locator("#tab-0 .version")).to_have_text("v002")
+
+
+def test_unpushed_changes_ask_for_the_merge(page: Page, store: StreamStore) -> None:
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", duration="9")
+    page.click("#pull")
+    expect(page.locator("#outcome")).to_contain_text("not yet pushed", timeout=10000)
+    page.once("dialog", lambda dialog: dialog.accept())
+    page.click("#merge")
+    expect(page.locator("#outcome")).to_contain_text("built on", timeout=10000)
+    expect(page.locator("#outcome")).to_contain_text("Kept in the .gan, not yet pushed")
+
+
+def table_rows(page: Page) -> list[tuple[int, str, str]]:
+    """(level, Jira ID, name) of the rows shown, in order."""
+    return page.evaluate(
+        """() => [...document.querySelectorAll('#tableBody .trow')].map((row) => [
+            parseInt(row.querySelector('.td.name').style.paddingLeft) || 0,
+            row.querySelector('.td.key')?.innerText.trim() || '',
+            row.querySelector('.td.name .label').innerText.trim(),
+        ])"""
+    )
+
+
+def siblings_sorted(rows: list[tuple[int, str, str]], reverse: bool = False) -> bool:
+    """Every run of rows at the same level under one parent is in name order."""
+    groups: dict[tuple[int, int], list[str]] = {}
+    parents: list[int] = []
+    for index, (level, _, name) in enumerate(rows):
+        while parents and rows[parents[-1]][0] >= level:
+            parents.pop()
+        groups.setdefault((parents[-1] if parents else -1, level), []).append(name.casefold())
+        parents.append(index)
+    return all(names == sorted(names, reverse=reverse) for names in groups.values())
+
+
+def test_sorting_inside_the_hierarchy(page: Page) -> None:
+    before = table_rows(page)
+    page.locator("#tableHead .th[data-col=tpd3]").click()
+    expect(page.locator("#tableHead .th[data-col=tpd3]")).to_have_attribute("aria-sort", "ascending")
+    ascending = table_rows(page)
+    assert sorted(ascending) == sorted(before) and siblings_sorted(ascending)
+    assert ascending[0][0] == before[0][0]  # the tree stays: an epic is still first, at the top level
+    page.locator("#tableHead .th[data-col=tpd3]").click()
+    assert siblings_sorted(table_rows(page), reverse=True)
+    page.locator("#tableHead .th[data-col=tpd6]").click(modifiers=["Shift"])  # a second key
+    expect(page.locator("#tableHead .th[data-col=tpd6] .sort")).to_have_text("▲2")
+    expect(page.locator("#tableHead .th[data-col=tpd3] .sort")).to_have_text("▼1")
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    expect(page.locator("#tableHead .th[data-col=tpd6] .sort")).to_have_text("▲2")  # remembered
+    page.click("#clearSort")
+    assert table_rows(page) == before
+
+
+def test_filters_by_column(page: Page) -> None:
+    total = page.locator("#tableBody .trow").count()
+    page.locator("#tableHead .filter[data-col=tpc0]").fill("FD-3")
+    expect(page.locator("#tableBody .trow:not(.context)")).to_have_count(1)
+    expect(page.locator("#tableBody .trow.context")).to_have_count(1)  # the epic, dimmed: the context of FD-3
+    expect(page.locator("#status")).to_contain_text(f"1 of {total} tasks shown")
+    expect(page.locator("#tableHead .filter[data-col=tpc0]")).to_be_focused()  # typing keeps the cursor
+    page.locator("#tableHead .filter[data-col=tpc0]").fill("")
+    page.locator("#tableHead .filter[data-col=tpd6]").fill(">2")
+    durations = page.locator("#tableBody .trow:not(.context) .td.num").all_inner_texts()
+    assert durations and all(int(d) > 2 for d in durations)
+    page.locator("#tableHead .filter[data-col=tpd6]").fill("lots")
+    expect(page.locator("#tableHead .filter[data-col=tpd6]")).to_have_class(re.compile(r"\binvalid\b"))
+    expect(page.locator("#tableBody .trow")).to_have_count(total)  # an invalid filter is ignored
+    page.locator("#tableHead .filter[data-col=tpd6]").fill("")
+    page.locator("#tableHead .filter[data-col=tpd4]").fill("2027")
+    expect(page.locator("#tableBody")).to_contain_text("No row matches the filters.")
+    page.click("#clearFilters")
+    expect(page.locator("#tableBody .trow")).to_have_count(total)
+
+
+def test_rows_logic(page: Page) -> None:
+    """The pure functions of rows.js, run in the page."""
+    result = page.evaluate(
+        """async () => {
+            const { parseFilter, orderTree, filterTree } = await import('/static/js/rows.js');
+            const t = (kind, f, v) => parseFilter(kind, f).test(v);
+            const rows = [
+                { id: 1, parent: null, values: { n: 'Epic B' } }, { id: 2, parent: 1, values: { n: 'zeta' } },
+                { id: 3, parent: 1, values: { n: 'alpha' } }, { id: 4, parent: null, values: { n: 'Epic A' } },
+            ];
+            return {
+                accents: t('text', 'perche', 'Perché'), exact: t('text', '=fd-3', 'FD-31'),
+                not: t('text', '!done', 'Done'), range: t('int', '2..5', '5'), percent: t('percent', '>=50', '68%'),
+                month: t('date', '2026-10', '2026-10-26'), dateRange: t('date', '2026-10-01..2026-10', '2026-11-01'),
+                badDate: parseFilter('date', '26/10').invalid,
+                order: orderTree(rows, [{ id: 'n', dir: 1 }], { n: 'text' }).map((r) => r.id),
+                filtered: filterTree(rows, { n: parseFilter('text', 'alpha') }).map((i) => [i.row.id, i.context]),
+            };
+        }"""
+    )
+    assert result == {
+        "accents": True,
+        "exact": False,
+        "not": False,
+        "range": True,
+        "percent": True,
+        "month": True,
+        "dateRange": False,
+        "badDate": True,
+        "order": [4, 1, 3, 2],
+        "filtered": [[1, True], [3, False]],
+    }
+
+
+def test_resource_chart(page: Page, store: StreamStore) -> None:
+    overload(store)  # FD-3 and FD-4 on Anna Verdi from Monday: 200% that day
+    expect(page.locator("#tableBody")).to_contain_text("Signed contracts archive", timeout=5000)
+    page.locator("[data-mode=resources]").click()
+    expect(page.locator("#tableHead .th")).to_have_text(["Name", "Tasks", "Peak load"])
+    anna = page.locator("#tableBody .trow", has_text="Anna Verdi")
+    expect(anna).to_contain_text("200%")
+    loads = page.locator("#chartSvg .bar.load .bar-label").all_text_contents()
+    assert "200%" in loads and "100%" in loads
+    over = page.locator('#chartSvg .bar.load[data-percent="200"] rect').first
+    assert "229, 57, 53" in over.evaluate("(r) => getComputedStyle(r).fill") or over.get_attribute("fill") == "#e53935"
+    anna.locator(".caret").click()
+    expect(page.locator("#tableBody .trow", has_text="FD-3 Signed contracts archive")).to_have_count(1)
+    page.locator("#tableHead .filter[data-col=r_name]").fill("anna")
+    expect(page.locator("#tableBody .trow:not(.context)")).to_have_count(1)
+    page.keyboard.press("Escape")
+    page.locator("#allocatedOnly").uncheck()
+    assert page.locator("#tableBody .trow").count() > 2  # everyone assignable, allocated or not
+    page.keyboard.press("r")
+    expect(page.locator("[data-mode=tasks]")).to_have_attribute("aria-pressed", "true")
+
+
+def test_edit_in_ganttproject(page: Page, viewer: Viewer, store: StreamStore, opened: list[Target]) -> None:
+    page.click("#edit")
+    expect(page.locator("#flash")).to_contain_text("Opened in GanttProject")
+    assert [t.path for t in opened] == [store.latest_link("digital-signature").absolute()]
+    page.once("dialog", lambda dialog: dialog.accept())  # "already started on this file: open another window?"
+    page.click("#edit")
+    expect(page.locator("#flash")).to_contain_text("Opened in GanttProject")
+    assert len(opened) == 2
+    viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    page.locator("#tab-1").click()
+    expect(page.locator("#edit")).to_be_disabled()
+    expect(page.locator("#edit")).to_have_attribute("title", re.compile("never changed"))
+
+
+def test_every_bar_ends_with_its_last_working_day(page: Page) -> None:
+    """The right edge of each bar is the end of its last working day, never the following weekend."""
+    mismatches = page.evaluate(
+        """async () => {
+            const view = await (await fetch('/api/gantts/0')).json();
+            const day = 86400000, utc = (iso) => Date.parse(iso + 'T00:00:00Z');
+            const first = [...document.querySelectorAll('#chartSvg .bar')].find((g) => !g.querySelector('path'));
+            const task0 = view.tasks.find((t) => String(t.id) === first.dataset.id);
+            const rect0 = first.querySelector('rect.fill');
+            const width = Number(rect0.getAttribute('width')) / ((utc(task0.end) - utc(task0.start)) / day);
+            const x0 = Number(rect0.getAttribute('x')) - ((utc(task0.start) - utc(view.start)) / day) * width;
+            const wrong = [];
+            for (const g of document.querySelectorAll('#chartSvg .bar')) {
+                const task = view.tasks.find((t) => String(t.id) === g.dataset.id);
+                const rect = g.querySelector('rect.fill');
+                if (!rect || task.milestone) continue;
+                const right = Number(rect.getAttribute('x')) + Number(rect.getAttribute('width'));
+                const expected = x0 + ((utc(task.last) + day - utc(view.start)) / day) * width;
+                if (Math.abs(right - expected) > 0.5) wrong.push(`${task.key || task.name}: ${right} != ${expected}`);
+            }
+            return wrong;
+        }"""
+    )
+    assert mismatches == []

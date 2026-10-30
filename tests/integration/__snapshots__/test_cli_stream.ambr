@@ -16,6 +16,7 @@
       <field id="tpd5" name="End date" width="100" order="5"/>
       <field id="tpc2" name="Status" width="110" order="6"/>
       <field id="tpc3" name="Assignee" width="140" order="7"/>
+      <field id="tpd13" name="Resources" width="160" order="8"/>
     </view>
     <view id="resource-table">
       <field id="0" name="Name" width="200" order="0"/>

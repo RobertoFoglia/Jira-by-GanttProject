@@ -52,10 +52,14 @@ uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signat
 uv run jira-gantt open                            # every stream, each in its own GanttProject instance (macOS)
 uv run jira-gantt open digital-signature streams/digital-signature/history/digital-signature-v002-2026-10-29.gan
 uv run jira-gantt view                            # every stream in the browser, one tab each (http://127.0.0.1:8765)
+# Ctrl+C in the same terminal stops the viewer; `pkill -f "jira-gantt view"` stops one left running elsewhere
 ```
 
 `view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
-once under the bars, and the PULL button of a tab runs the pull of that stream. The push stays in the terminal.
+once under the bars, and the PULL button of a tab runs the pull of that stream. Click a column header to sort
+(Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
+switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
+The push stays in the terminal.
 
 Plan in GanttProject on the latest version: `streams/<slug>/<slug>-latest.gan` (open it with Project → Open). The `.gan` is the source of truth: a pull
 never overrides the planning of to-do issues, and a pull stops if planning changes were not pushed yet (`--merge` to
@@ -69,5 +73,8 @@ Jira data (issue types, statuses, summaries) can be in any language; the applica
 uv run pytest
 uv run ruff check . && uv run ruff format --check . && uv run mypy src
 ```
+
+The viewer page tests drive the Google Chrome installed on the machine through Playwright (no browser download);
+without Chrome they are skipped.
 
 The project rules are in `CLAUDE.md`; Jira access is described in `docs/jira-access.md`.

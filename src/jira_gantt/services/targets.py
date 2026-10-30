@@ -16,6 +16,7 @@ class Target:
     path: Path
     version: str  # "v003", or "" for a file outside the naming rules
     slug: str | None = None  # None for a file given by path: no pull from it
+    editable: bool = True  # False for an older version: history is never changed
 
     @property
     def label(self) -> str:
@@ -25,7 +26,7 @@ class Target:
 
 def resolve_targets(store: StreamStore, args: list[str]) -> list[Target]:
     if args:
-        targets = [_from_path(Path(arg)) if _is_path(arg) else _from_slug(store, arg) for arg in args]
+        targets = [_from_path(store, Path(arg)) if _is_path(arg) else _from_slug(store, arg) for arg in args]
     else:
         targets = [_from_slug(store, slug) for slug in store.slugs() if store.versions(slug)]
         if not targets:
@@ -49,9 +50,19 @@ def _from_slug(store: StreamStore, slug: str) -> Target:
     return Target(path.absolute(), latest.label, slug)
 
 
-def _from_path(path: Path) -> Target:
+def _from_path(store: StreamStore, path: Path) -> Target:
     if path.suffix != ".gan":
         raise StreamError(f"{path} is not a GanttProject file (.gan)")
     if not path.is_file():
         raise StreamError(f"{path} does not exist")
-    return Target(path.absolute(), version_label(path.resolve()))
+    resolved = path.resolve()
+    return Target(path.absolute(), version_label(resolved), editable=_is_latest(store, resolved))
+
+
+def _is_latest(store: StreamStore, resolved: Path) -> bool:
+    """Whether a file is the latest version of a stream of the store (a file outside the streams is the user's)."""
+    for slug in store.slugs():
+        versions = store.versions(slug)
+        if any(version.gan.resolve() == resolved for version in versions):
+            return versions[-1].gan.resolve() == resolved
+    return True

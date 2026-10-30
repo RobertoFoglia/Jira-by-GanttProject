@@ -1,16 +1,23 @@
 """What the browser viewer shows of a `.gan`: tasks, dependencies, baselines and calendar, read-only.
 
-Dates are calendar dates; `end` is exclusive, like in GanttProject (the day after the last working day of the
-task). `revision` changes whenever the file is saved or the link of the stream moves to a new version: the viewer
-watches it to refresh.
+Dates are calendar dates; `end` is exclusive: the calendar day after the last working day of the task, so a bar
+ending on a Friday stops there and never covers the weekend (GanttProject's own exclusive end, the next working day,
+would draw it until Sunday). `revision` changes whenever the file is saved or the link of the stream moves to a new
+version: the viewer watches it to refresh.
 
 Columns are those of the GanttProject task table (`<view id="gantt-chart">`: order, names and widths as the user left
 them), followed by the other columns of the file, hidden. Every task carries the text of every column, as
 GanttProject shows it: default columns (`tpd*`, `TaskDefaultColumn`) are computed, custom ones (`tpc*`) are read.
+Each column has a kind (text, int, double, date, percent): the page sorts and filters by it.
+
+Resources are those of the file, with their allocations and their load per working day, like the Resources chart of
+GanttProject: the `load` (%) of each allocation, summed over the tasks that carry work (summaries would count twice,
+milestones last no time). Weekends and holidays carry no load.
 """
 
 from datetime import date, timedelta
 from pathlib import Path
+from typing import Literal
 
 from pydantic import BaseModel
 
@@ -42,6 +49,9 @@ _DEFAULT_COLUMNS = {
     "tpd14": ("Color", 80),
     "tpd15": ("Notes", 200),
 }
+Kind = Literal["text", "int", "double", "date", "percent"]
+_DEFAULT_KINDS: dict[str, Kind] = {"tpd4": "date", "tpd5": "date", "tpd6": "int", "tpd7": "percent", "tpd10": "int"}
+_VALUE_KINDS: dict[str, Kind] = {"int": "int", "double": "double", "date": "date"}  # .gan valuetype → kind
 
 
 class ViewColumn(BaseModel):
@@ -49,6 +59,7 @@ class ViewColumn(BaseModel):
     name: str
     width: int
     visible: bool  # shown in the GanttProject table
+    kind: Kind = "text"
 
 
 class ViewTask(BaseModel):
@@ -60,7 +71,7 @@ class ViewTask(BaseModel):
     summary: bool
     milestone: bool
     start: date
-    end: date  # exclusive
+    end: date  # exclusive: the day after the last working day (never a Monday after a weekend)
     last: date  # last working day (the start for a milestone)
     duration: int
     complete: int
@@ -88,6 +99,26 @@ class ViewHoliday(BaseModel):
     name: str
 
 
+class ViewAssignment(BaseModel):
+    task_id: int
+    load: float  # % of the resource's time
+    responsible: bool
+
+
+class ViewLoad(BaseModel):
+    start: date
+    end: date  # exclusive
+    percent: float
+
+
+class ViewResource(BaseModel):
+    id: str
+    name: str
+    assignments: list[ViewAssignment]
+    load: list[ViewLoad]  # consecutive working days with the same load
+    peak: float
+
+
 class GanttView(BaseModel):
     title: str
     slug: str | None
@@ -103,6 +134,7 @@ class GanttView(BaseModel):
     dependencies: list[ViewDependency]
     baselines: list[ViewBaseline]
     holidays: list[ViewHoliday]
+    resources: list[ViewResource]
 
 
 def revision(target: Target) -> str:
@@ -132,7 +164,7 @@ def gantt_view(target: Target, today: date) -> GanttView:
         ViewBaseline(
             name=name,
             tasks={
-                task_id: (start, calendar.add(start, duration))
+                task_id: _span(start, duration, calendar)
                 for task_id, (start, duration) in gan.baseline(name).items()
                 if task_id in by_id
             },
@@ -158,6 +190,7 @@ def gantt_view(target: Target, today: date) -> GanttView:
         dependencies=_dependencies(gan),
         baselines=baselines,
         holidays=[ViewHoliday(day=day, name=name) for day, name in calendar.holidays_between(start, end)],
+        resources=_resources(gan, calendar),
     )
 
 
@@ -171,11 +204,9 @@ def _walk(tasks: list[GanTask], level: int) -> list[tuple[GanTask, int]]:
 
 def _columns(gan: GanFile) -> list[ViewColumn]:
     """The columns of the GanttProject table in their order, then every other column of the file, hidden."""
-    custom = {
-        p.get("id", ""): p.get("name", "")
-        for p in gan.project.findall("tasks/taskproperties/taskproperty")
-        if p.get("type") == "custom"
-    }
+    properties = [p for p in gan.project.findall("tasks/taskproperties/taskproperty") if p.get("type") == "custom"]
+    custom = {p.get("id", ""): p.get("name", "") for p in properties}
+    kinds = {p.get("id", ""): _VALUE_KINDS.get(p.get("valuetype", ""), "text") for p in properties} | _DEFAULT_KINDS
     fields = gan.project.findall("view[@id='gantt-chart']/field")
     fields.sort(key=lambda f: int(f.get("order", "0")))
     shown = [
@@ -184,19 +215,26 @@ def _columns(gan: GanFile) -> list[ViewColumn]:
             name=custom.get(f.get("id", "")) or f.get("name", "") or _DEFAULT_COLUMNS.get(f.get("id", ""), ("", 0))[0],
             width=int(f.get("width", "100")),
             visible=True,
+            kind=kinds.get(f.get("id", ""), "text"),
         )
         for f in fields
         if f.get("id", "") in custom or f.get("id", "") in _DEFAULT_COLUMNS
     ]
     if not shown:  # a file without a saved view: GanttProject shows name, begin and end dates
         shown = [
-            ViewColumn(id=i, name=_DEFAULT_COLUMNS[i][0], width=_DEFAULT_COLUMNS[i][1], visible=True)
+            ViewColumn(
+                id=i, name=_DEFAULT_COLUMNS[i][0], width=_DEFAULT_COLUMNS[i][1], visible=True, kind=kinds.get(i, "text")
+            )
             for i in ("tpd3", "tpd4", "tpd5")
         ]
     ids = {column.id for column in shown}
-    hidden = [ViewColumn(id=i, name=name, width=140, visible=False) for i, name in custom.items() if i not in ids]
+    hidden = [
+        ViewColumn(id=i, name=name, width=140, visible=False, kind=kinds[i])
+        for i, name in custom.items()
+        if i not in ids
+    ]
     hidden += [
-        ViewColumn(id=i, name=name, width=width, visible=False)
+        ViewColumn(id=i, name=name, width=width, visible=False, kind=kinds.get(i, "text"))
         for i, (name, width) in _DEFAULT_COLUMNS.items()
         if i not in ids
     ]
@@ -230,8 +268,8 @@ def _task(
     outline: str,
 ) -> ViewTask:
     milestone = task.element.get("meeting") == "true"
-    end = task.start if milestone else calendar.add(task.start, task.duration)
-    last = task.start if milestone or task.duration == 0 else calendar.previous_workday(end)
+    start, end = _span(task.start, 0 if milestone else task.duration, calendar)
+    last = task.start if start == end else end - timedelta(days=1)
     note = task.note
     note_text = "\n\n".join(part for part in (note.user_text, "\n".join(note.app_lines)) if part)
     resources = _allocated(gan, task)
@@ -275,6 +313,13 @@ def _task(
     )
 
 
+def _span(start: date, duration: int, calendar: WorkCalendar) -> tuple[date, date]:
+    """(start, exclusive end) of `duration` working days from `start`: the end is the day after the last working day."""
+    if duration <= 0:
+        return start, start
+    return start, calendar.previous_workday(calendar.add(start, duration)) + timedelta(days=1)
+
+
 def _allocated(gan: GanFile, task: GanTask) -> list[str]:
     """Names of the resources allocated to the task, the responsible one first."""
     names = {r.get("id", ""): r.get("name", "") for r in gan.project.iter("resource")}
@@ -302,3 +347,56 @@ def _read_at(gan_path: Path) -> str:
         return ""
     read_at = JiraSnapshot.model_validate_json(snapshot.read_bytes()).read_at
     return f"{read_at.astimezone(ROME):%Y-%m-%d %H:%M}"
+
+
+def _resources(gan: GanFile, calendar: WorkCalendar) -> list[ViewResource]:
+    tasks = gan.by_id()
+    allocations: dict[str, list[ViewAssignment]] = {}
+    for allocation in gan.project.iter("allocation"):
+        task_id = int(allocation.get("task-id", "-1"))
+        if task_id in tasks:
+            allocations.setdefault(allocation.get("resource-id", ""), []).append(
+                ViewAssignment(
+                    task_id=task_id,
+                    load=float(allocation.get("load", "100")),
+                    responsible=allocation.get("responsible") == "true",
+                )
+            )
+    found = []
+    for resource in gan.project.iter("resource"):
+        resource_id = resource.get("id", "")
+        assignments = allocations.get(resource_id, [])
+        load = _load(assignments, tasks, calendar)
+        found.append(
+            ViewResource(
+                id=resource_id,
+                name=resource.get("name", ""),
+                assignments=assignments,
+                load=load,
+                peak=max((segment.percent for segment in load), default=0.0),
+            )
+        )
+    return found
+
+
+def _load(assignments: list[ViewAssignment], tasks: dict[int, GanTask], calendar: WorkCalendar) -> list[ViewLoad]:
+    """Load per working day, merged into segments of consecutive days with the same load."""
+    per_day: dict[date, float] = {}
+    for assignment in assignments:
+        task = tasks[assignment.task_id]
+        if task.is_summary or task.element.get("meeting") == "true":
+            continue
+        day, counted = task.start, 0
+        while counted < task.duration:
+            if calendar.is_workday(day):
+                per_day[day] = per_day.get(day, 0.0) + assignment.load
+                counted += 1
+            day += timedelta(days=1)
+    segments: list[ViewLoad] = []
+    for day in sorted(per_day):
+        last = segments[-1] if segments else None
+        if last is not None and last.end == day and last.percent == per_day[day]:
+            last.end = day + timedelta(days=1)
+        else:
+            segments.append(ViewLoad(start=day, end=day + timedelta(days=1), percent=per_day[day]))
+    return segments
