@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterator
 
 import pytest
+from lxml import etree
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, expect, sync_playwright
 
 from jira_gantt.services.streams import StreamStore
@@ -54,12 +55,12 @@ def test_the_columns_and_the_bars(page: Page) -> None:
     assert headers == [
         "Jira ID",
         "Name",
-        "Notes",
-        "Duration",
-        "Begin date",
-        "End date",
-        "Status",
         "Assignee",
+        "Duration",
+        "End date",
+        "Begin date",
+        "Status",
+        "Notes",
         "Resources",
     ]
     rows = page.locator("#tableBody .trow").count()
@@ -88,11 +89,13 @@ def test_columns_menu_and_its_memory(page: Page) -> None:
     page.click("#columnsButton")
     page.locator("#columnsMenu label", has_text="Story points").locator("input").check()
     expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(1)
+    expect(page.locator("#flash")).to_contain_text("Columns saved in the .gan")
     page.reload()
     page.wait_for_selector("#chartSvg .bar")
-    expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(1)  # remembered in the browser
+    expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(1)  # read back from the .gan
     page.click("#columnsButton")
-    page.click("#resetColumns")
+    expect(page.locator("#resetColumns")).to_have_count(0)  # the latest version: the .gan is the layout
+    page.locator("#columnsMenu label", has_text="Story points").locator("input").uncheck()
     expect(page.locator("#tableHead .th", has_text="Story points")).to_have_count(0)
 
 
@@ -303,3 +306,80 @@ def test_every_bar_ends_with_its_last_working_day(page: Page) -> None:
         }"""
     )
     assert mismatches == []
+
+
+TH = "#tableHead .th"
+
+
+def file_columns(store: StreamStore) -> list[tuple[str, str]]:
+    """(id, width) of the task table saved in the latest .gan."""
+    root = etree.parse(str(store.latest("digital-signature").gan)).getroot()
+    return [(f.get("id", ""), f.get("width", "")) for f in root.findall("view[@id='gantt-chart']/field")]
+
+
+def saved(page: Page) -> None:
+    expect(page.locator("#flash")).to_contain_text("Columns saved in the .gan")
+    page.evaluate("() => { document.getElementById('flash').textContent = ''; }")
+
+
+def test_moving_a_column_saves_the_order_in_the_gan(page: Page, store: StreamStore) -> None:
+    page.drag_and_drop(TH + "[data-col=tpd6]", TH + "[data-col=tpc3]", target_position={"x": 4, "y": 20})
+    saved(page)
+    ids = [i for i, _ in file_columns(store)]
+    assert ids[:4] == ["tpc0", "tpd3", "tpd6", "tpc3"]  # Duration dropped before Assignee
+    expect(page.locator("#tableHead .th").nth(2)).to_have_attribute("data-col", "tpd6")
+    page.locator("#tableHead .th[data-col=tpc0]").focus()
+    page.keyboard.press("Alt+ArrowRight")
+    saved(page)
+    assert [i for i, _ in file_columns(store)][:3] == ["tpd3", "tpc0", "tpd6"]
+    expect(page.locator("#tableHead .th[data-col=tpc0]")).to_be_focused()
+
+
+def test_resizing_and_hiding_are_saved_too(page: Page, store: StreamStore) -> None:
+    widths = dict(file_columns(store))
+    handle = page.locator("#tableHead .th[data-col=tpd3] .resize").bounding_box()
+    assert handle is not None
+    page.mouse.move(handle["x"] + 4, handle["y"] + 20)
+    page.mouse.down()
+    page.mouse.move(handle["x"] + 44, handle["y"] + 20, steps=4)
+    page.mouse.up()
+    saved(page)
+    assert int(dict(file_columns(store))["tpd3"]) == int(widths["tpd3"]) + 40
+    page.click("#columnsButton")
+    page.locator("#columnsMenu label", has_text="Notes").locator("input").uncheck()
+    saved(page)
+    assert "tpd15" not in dict(file_columns(store))
+    expect(page.locator("#columnsMenu")).to_be_visible()  # the menu stays open for more changes
+    page.locator("#columnsMenu label", has_text="Story points").locator("input").check()
+    saved(page)
+    assert [i for i, _ in file_columns(store)][-1] == "tpc4"  # a column shown again goes at the end
+
+
+def test_an_older_version_keeps_its_layout_in_the_browser(page: Page, viewer: Viewer, store: StreamStore) -> None:
+    viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
+    before = file_columns(store)
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    page.locator("#tab-1").click()
+    page.drag_and_drop(TH + "[data-col=tpd3]", TH + "[data-col=tpc0]", target_position={"x": 4, "y": 20})
+    expect(page.locator("#tableHead .th").first).to_have_attribute("data-col", "tpd3")
+    assert file_columns(store) == before  # history is never changed
+    page.click("#columnsButton")
+    expect(page.locator("#columnsMenu")).to_contain_text("kept in this browser only")
+
+
+def test_rows_carry_the_status_color_of_their_bar(page: Page, store: StreamStore) -> None:
+    rows = page.evaluate(
+        """async () => {
+            const view = await (await fetch('/api/gantts/0')).json();
+            return [...document.querySelectorAll('#tableBody .trow')].map((row) => {
+                const task = view.tasks.find((t) => String(t.id) === row.dataset.id);
+                return [task.color, row.classList.contains('toned'), row.style.getPropertyValue('--tone')];
+            });
+        }"""
+    )
+    assert rows and all(toned and tone == color for color, toned, tone in rows if color)
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", color="red;background:url(x)")  # not a plain color
+    expect(page.locator("#tableBody")).to_contain_text("Signed contracts archive")
+    row = page.locator("#tableBody .trow", has_text="Signed contracts archive")
+    expect(row).not_to_have_class(re.compile(r"\btoned\b"), timeout=5000)

@@ -7,6 +7,7 @@ import { renderTable } from "./table.js";
 import { renderChart, scrollToToday } from "./chart.js";
 import { collapseTree, filterTree, orderTree, parseFilter } from "./rows.js";
 import { renderResources } from "./resources.js";
+import { currentShown, saveLayout } from "./layout.js";
 
 function reportError(message) {
   document.body.dataset.error = message;
@@ -103,8 +104,9 @@ export function render({ keepScroll = true, reopen = null } = {}) {
   if (!view) return;
   if (keepScroll) saveScroll();
   renderTabs();
+  const open = reopen || document.querySelector(".menu.open")?.id?.replace(/Menu$/, "");  // a redraw keeps it open
   renderToolbar(view);
-  if (reopen) { $(`${reopen}Menu`).classList.add("open"); $(`${reopen}Button`).setAttribute("aria-expanded", "true"); }
+  if (open && $(`${open}Menu`)) { $(`${open}Menu`).classList.add("open"); $(`${open}Button`).setAttribute("aria-expanded", "true"); }
 
   const counts = modeOf(view) === "resources" ? renderResources(view) : renderTasks(view);
   renderStatus(view, counts);
@@ -140,6 +142,11 @@ function renderTasks(view) {
     },
     onSort: (keys) => { setPerFile(view, "sort", keys); render({ keepScroll: true }); },
     onFilter: (next) => { setPerFile(view, "filters", next); render({ keepScroll: true }); },
+    onReorder: (ids) => {
+      const widths = Object.fromEntries(currentShown(view).map((c) => [c.id, c.width]));
+      saveLayout(view, ids.map((id) => ({ id, width: widths[id] })));
+    },
+    onResize: (id, width) => saveLayout(view, currentShown(view).map((c) => (c.id === id ? { id, width } : c))),
   });
   renderChart(view, items.map((item) => item.row), chosen, null, new Set(items.filter((i) => i.context).map((i) => i.row.id)));
   const issues = view.tasks.filter((t) => t.key && !t.summary);
@@ -151,6 +158,7 @@ function renderTasks(view) {
 
 function renderStatus(view, counts) {
   const resources = modeOf(view) === "resources";
+  const message = $("flash") ? [$("flash").className, $("flash").textContent] : ["", ""];  // survives the redraw
   const shown = counts.filtering ? `<strong>${counts.shown}</strong> of ${counts.total} ${counts.noun} shown` : `<strong>${counts.total}</strong> ${counts.noun}`;
   $("status").innerHTML = `<span>${shown} · ${counts.extra}</span>` +
     (counts.filtering ? '<button class="link" id="clearFilters">Clear filters</button>' : "") +
@@ -158,6 +166,8 @@ function renderStatus(view, counts) {
     (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
     `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
     `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>E</kbd> edit</span>`;
+  $("flash").className = message[0];
+  $("flash").textContent = message[1];
   const clear = (key) => () => { setPerFile(view, key, key.endsWith("filters") ? {} : []); render({ keepScroll: true }); };
   if (counts.filtering) $("clearFilters").onclick = clear(resources ? "rfilters" : "filters");
   if (counts.sorting) $("clearSort").onclick = clear(resources ? "rsort" : "sort");
@@ -172,7 +182,8 @@ function listen() {
     if (index === state.active) {
       await loadView(index);
       const flash = $("flash");
-      if (flash) { flash.className = "ok"; flash.textContent = `Updated ${new Date().toLocaleTimeString()}`; }
+      // a refresh caused by our own save (columns) keeps the message of that save
+      if (flash && Date.now() > state.quietUntil) { flash.className = "ok"; flash.textContent = `Updated ${new Date().toLocaleTimeString()}`; }
     } else {
       delete state.views[index];
       state.updated.add(index);

@@ -5,26 +5,30 @@ import { $, esc } from "./util.js";
 import { MIN_COL, perFile, setPerFile, state } from "./state.js";
 import { parseFilter } from "./rows.js";
 
+let dragged = null;  // the column being moved
+
 const NUMERIC_KINDS = new Set(["int", "double", "percent"]);
 let filterTimer;
 
 /**
  * `items`: `[{ row, context }]` in display order; a row has `id`, `level`, `summary`, `values`, `name`.
  * `options`: `view`, `columns`, `nameColumn`, `keyColumn`, `collapsed` (Set), `filtering`, `sort` ([{id, dir}]),
- * `filters` ({id: text}), `keys` (per-file storage keys: widths), `onToggle(id)`, `onSort(keys)`, `onFilter(filters)`.
+ * `filters` ({id: text}), `keys` (per-file storage keys: widths), `onToggle(id)`, `onSort(keys)`, `onFilter(filters)`,
+ * and optionally `onReorder(ids)` (headers can be dragged, or moved with Alt+←/→) and `onResize(id, width)`.
  */
 export function renderTable(items, options) {
   const { columns, nameColumn, keyColumn, collapsed, sort, filters } = options;
-  const focus = document.activeElement?.closest?.("#tableHead .filter") ? {
-    col: document.activeElement.dataset.col, at: document.activeElement.selectionStart,
-  } : null;
+  const active = document.activeElement;
+  const focus = active?.closest?.("#tableHead .filter") ? { col: active.dataset.col, at: active.selectionStart } : null;
+  const header = active?.closest?.("#tableHead .th")?.dataset.col;  // a redraw keeps the keyboard where it was
 
   const head = columns.map((c) => {
     const position = sort.findIndex((key) => key.id === c.id);
     const key = sort[position];
     const arrow = key ? `<span class="sort" aria-hidden="true">${key.dir > 0 ? "▲" : "▼"}${sort.length > 1 ? position + 1 : ""}</span>` : "";
     const aria = key ? (key.dir > 0 ? "ascending" : "descending") : "none";
-    return `<div class="th${key ? " sorted" : ""}" role="columnheader" aria-sort="${aria}" tabindex="0" data-col="${esc(c.id)}" style="width:${c.width}px" title="${esc(c.name)} — click to sort, Shift+click to add a column">` +
+    const move = options.onReorder ? " · drag (or Alt+←/→) to move it" : "";
+    return `<div class="th${key ? " sorted" : ""}" role="columnheader" aria-sort="${aria}" tabindex="0" data-col="${esc(c.id)}"${options.onReorder ? ' draggable="true"' : ""} style="width:${c.width}px" title="${esc(c.name)} — click to sort, Shift+click to add a column${move}">` +
       `<span class="th-label">${esc(c.name)}</span>${arrow}<span class="resize" data-col="${esc(c.id)}" aria-hidden="true"></span></div>`;
   }).join("");
   const inputs = columns.map((c) => {
@@ -50,8 +54,9 @@ export function renderTable(items, options) {
       const text = c.id === "tpd15" ? value.split("\n")[0] : value;
       return `<div class="td${kind}" style="width:${c.width}px" title="${esc(value)}"><span class="text">${esc(text)}</span></div>`;
     }).join("");
-    const classes = ["trow", row.summary ? "summary" : "", context ? "context" : "", String(state.selected) === String(row.id) ? "selected" : ""];
-    return `<div class="${classes.filter(Boolean).join(" ")}" data-row="${i}" data-id="${esc(row.id)}">${cells}</div>`;
+    const tone = toneOf(row);
+    const classes = ["trow", row.summary ? "summary" : "", context ? "context" : "", tone ? "toned" : "", String(state.selected) === String(row.id) ? "selected" : ""];
+    return `<div class="${classes.filter(Boolean).join(" ")}" data-row="${i}" data-id="${esc(row.id)}"${tone ? ` style="--tone:${tone}"` : ""}>${cells}</div>`;
   }).join("");
   $("tableBody").innerHTML = items.length
     ? `<div class="tbody">${body}<div style="height:24px"></div></div>`
@@ -80,11 +85,19 @@ export function renderTable(items, options) {
     });
     input.addEventListener("click", (event) => event.stopPropagation());
   }
-  for (const handle of $("tableHead").querySelectorAll(".resize")) bindColumnResize(options.view, options.keys.widths, handle);
+  for (const handle of $("tableHead").querySelectorAll(".resize")) bindColumnResize(options, handle);
+  if (options.onReorder) bindReorder(columns.map((c) => c.id), options.onReorder);
+  if (header) $("tableHead").querySelector(`.th[data-col="${CSS.escape(header)}"]`)?.focus({ preventScroll: true });
   if (focus) {  // typing in a filter re-renders the table: keep the cursor where it was
     const input = $("tableHead").querySelector(`.filter[data-col="${CSS.escape(focus.col)}"]`);
     if (input) { input.focus(); input.setSelectionRange(focus.at, focus.at); }
   }
+}
+
+/** The status color of a row (the color of its bar): only a plain hex color is used. */
+function toneOf(row) {
+  const color = row.color ?? row.task?.color ?? "";
+  return /^#[0-9a-f]{6}$/i.test(color) ? color : null;
 }
 
 /** Click: ascending → descending → none on that column only; Shift+click: the same, keeping the other columns. */
@@ -96,11 +109,64 @@ export function nextSort(sort, id, add) {
   return add && current ? sort.map((key) => (key.id === id ? { id, dir: next } : key)) : [...others, { id, dir: next }];
 }
 
-function bindColumnResize(view, storageKey, handle) {
+/** Drag a header onto another one (before or after it, by the half it is dropped on); Alt+←/→ on a focused one. */
+function bindReorder(ids, onReorder) {
+  const clear = () => document.querySelectorAll(".th.drop-before, .th.drop-after").forEach((e) => e.classList.remove("drop-before", "drop-after"));
+  const moved = (id, target, after) => {
+    const rest = ids.filter((i) => i !== id);
+    const at = rest.indexOf(target) + (after ? 1 : 0);
+    return [...rest.slice(0, at), id, ...rest.slice(at)];
+  };
+  for (const th of $("tableHead").querySelectorAll(".th")) {
+    const id = th.dataset.col;
+    th.addEventListener("dragstart", (event) => {
+      if (th.dataset.resizing) { event.preventDefault(); return; }  // the border was grabbed: resize, do not move
+      dragged = id;
+      event.dataTransfer.effectAllowed = "move";
+      event.dataTransfer.setData("text/plain", id);
+      th.classList.add("moving");
+    });
+    th.addEventListener("dragend", () => { dragged = null; th.classList.remove("moving"); clear(); });
+    th.addEventListener("dragover", (event) => {
+      if (!dragged || dragged === id) return;
+      event.preventDefault();
+      const box = th.getBoundingClientRect(), after = event.clientX > box.left + box.width / 2;
+      clear();
+      th.classList.add(after ? "drop-after" : "drop-before");
+    });
+    th.addEventListener("dragleave", () => th.classList.remove("drop-before", "drop-after"));
+    th.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const source = dragged || event.dataTransfer.getData("text/plain");
+      const after = th.classList.contains("drop-after");
+      clear();
+      const next = source && source !== id ? moved(source, id, after) : ids;
+      if (next.join() !== ids.join()) onReorder(next);  // dropped where it was: nothing to save
+    });
+    th.addEventListener("keydown", (event) => {
+      if (!event.altKey || (event.key !== "ArrowLeft" && event.key !== "ArrowRight")) return;
+      event.preventDefault();
+      const at = ids.indexOf(id), to = at + (event.key === "ArrowRight" ? 1 : -1);
+      if (to < 0 || to >= ids.length) return;
+      const next = [...ids];
+      [next[at], next[to]] = [next[to], next[at]];
+      onReorder(next);
+      requestAnimationFrame(() => $("tableHead").querySelector(`.th[data-col="${CSS.escape(id)}"]`)?.focus());
+    });
+  }
+}
+
+function bindColumnResize(options, handle) {
+  const { view } = options, storageKey = options.keys.widths, header = handle.parentElement;
+  // over the border the header is not draggable, so grabbing it never starts moving the column
+  const movable = (on) => { if (options.onReorder && !header.dataset.resizing) header.draggable = on; };
+  handle.addEventListener("pointerenter", () => movable(false));
+  handle.addEventListener("pointerleave", () => movable(true));
   handle.onpointerdown = (event) => {
     event.preventDefault();
     event.stopPropagation();
     const th = handle.parentElement, start = event.clientX, width = th.offsetWidth, id = handle.dataset.col;
+    th.dataset.resizing = "1";  // resizing is not moving
     const position = [...th.parentElement.children].indexOf(th) + 1;
     handle.classList.add("dragging");
     handle.setPointerCapture(event.pointerId);
@@ -110,8 +176,13 @@ function bindColumnResize(view, storageKey, handle) {
     handle.onpointerup = (up) => {
       handle.onpointermove = handle.onpointerup = null;
       handle.classList.remove("dragging");
+      delete th.dataset.resizing;
+      movable(true);
+      const newWidth = Math.max(MIN_COL, width + up.clientX - start);
+      if (newWidth === width) return;
+      if (options.onResize) { options.onResize(id, newWidth); return; }
       const widths = perFile(view, storageKey, {});
-      widths[id] = Math.max(MIN_COL, width + up.clientX - start);
+      widths[id] = newWidth;
       setPerFile(view, storageKey, widths);
     };
   };

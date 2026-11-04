@@ -2,6 +2,8 @@
 
 - A watcher thread follows every file (the resolved link and its modification time) and tells the open pages at
   once, through Server-Sent Events (`/api/events`): a save in GanttProject or a pull refreshes the tab.
+- Moving, resizing, showing or hiding columns (`POST /api/gantts/<i>/columns`) saves the task table into the latest
+  version, as GanttProject does, only if the file did not change since the page read it.
 - The PULL button (`POST /api/gantts/<i>/pull`) runs the same pull as the CLI; the EDIT button
   (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version. The push is
   never available here. Every POST needs the session token of the page and a local Host/Origin, so another web page
@@ -29,6 +31,7 @@ from jira_gantt.gan import GanValidationError
 from jira_gantt.jira.errors import JiraError
 from jira_gantt.services.pull import PullResult, UnexportedChangesError
 from jira_gantt.services.streams import StreamError, StreamStore
+from jira_gantt.services.table_layout import StaleFileError, save_columns
 from jira_gantt.services.targets import Target, resolve_targets
 from jira_gantt.services.view import gantt_view, revision
 
@@ -109,6 +112,8 @@ class Viewer:
 
 
 class _LocalServer(ThreadingHTTPServer):
+    request_queue_size = 64  # a page opens many connections at once (modules, stylesheet, live events)
+
     def server_bind(self) -> None:
         """As `HTTPServer.server_bind`, without its reverse DNS lookup (`getfqdn`), which can take seconds."""
         socketserver.TCPServer.server_bind(self)
@@ -207,7 +212,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.FORBIDDEN, "missing or wrong viewer token")
             parts = self.path.strip("/").split("/")
             index = self._index(parts[2]) if len(parts) == 4 and parts[:2] == ["api", "gantts"] else None
-            if index is None or parts[3] not in ("pull", "edit"):
+            if index is None or parts[3] not in ("pull", "edit", "columns"):
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             length = int(self.headers.get("Content-Length") or 0)
             try:
@@ -216,7 +221,24 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid JSON")
             if parts[3] == "edit":
                 return self._edit(index, bool(body.get("again", False)))
+            if parts[3] == "columns":
+                return self._columns(index, body)
             self._pull(index, bool(body.get("merge", False)))
+
+        def _columns(self, index: int, body: dict[str, Any]) -> None:
+            """The task table of the latest version, as the page shows it: visible columns in order, with widths."""
+            target = viewer.target(index)
+            try:
+                layout = [(str(c["id"]), int(c["width"])) for c in body.get("columns", [])]
+                saved = save_columns(target, str(body.get("revision", "")), layout)
+            except (KeyError, TypeError, ValueError):
+                return self._error(HTTPStatus.BAD_REQUEST, "invalid columns: [{id, width}] expected")
+            except StaleFileError as exc:
+                return self._error(HTTPStatus.CONFLICT, str(exc))
+            except (StreamError, GanValidationError) as exc:
+                return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            opened = target.path.resolve() in viewer.edited
+            self._json(HTTPStatus.OK, {"file": saved.file, "revision": saved.revision, "open_in_ganttproject": opened})
 
         def _edit(self, index: int, again: bool) -> None:
             target = viewer.target(index)

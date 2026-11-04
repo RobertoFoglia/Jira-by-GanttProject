@@ -140,15 +140,15 @@ class _Builder:
 
     def _views(self, project: etree._Element) -> None:
         gantt = etree.SubElement(project, "view", id="gantt-chart")
-        visible = [
+        visible = [  # the default order of the task table (decided with the user on 2026-11-04)
             (self.columns[columns.KEY], columns.KEY, 100),
-            ("tpd3", "Name", 320),
-            (NOTES_COLUMN, "Notes", 200),  # default columns need no taskproperty: GanttProject knows them (tpd0..tpd18)
-            (DURATION_COLUMN, "Duration", 70),
-            ("tpd4", "Begin date", 100),
-            ("tpd5", "End date", 100),
-            (self.columns[columns.STATUS], columns.STATUS, 110),
+            ("tpd3", "Name", 320),  # default columns need no taskproperty: GanttProject knows them
             (self.columns[columns.ASSIGNEE], columns.ASSIGNEE, 140),
+            (DURATION_COLUMN, "Duration", 70),
+            ("tpd5", "End date", 100),
+            ("tpd4", "Begin date", 100),
+            (self.columns[columns.STATUS], columns.STATUS, 110),
+            (NOTES_COLUMN, "Notes", 200),
             RESOURCES_FIELD,
         ]
         for order, (field_id, name, width) in enumerate(visible):
@@ -262,5 +262,56 @@ def add_view_column(project: etree._Element, field_id: str, name: str, width: in
     if view is None or view.find(f"field[@id='{field_id}']") is not None:
         return False
     order = max((int(f.get("order", "0")) for f in view.findall("field")), default=-1) + 1
-    etree.SubElement(view, "field", id=field_id, name=name, width=str(width), order=str(order))
+    _insert_field(view, etree.Element("field", id=field_id, name=name, width=str(width), order=str(order)))
     return True
+
+
+def set_view_columns(project: etree._Element, layout: list[tuple[str, int]]) -> None:
+    """The GanttProject task table as given: the visible columns `(id, width)` in their order.
+
+    Only the `<field>`s of `<view id="gantt-chart">` change; the options, `zooming-state` and the resource table stay.
+    A column keeps the name it has in the file (GanttProject writes it in the language of its interface); a column
+    shown for the first time is named after its custom column or its GanttProject default.
+    """
+    custom = {
+        p.get("id", ""): p.get("name", "")
+        for p in project.findall("tasks/taskproperties/taskproperty")
+        if p.get("type") == "custom"
+    }
+    ids = [field_id for field_id, _ in layout]
+    unknown = [i for i in ids if i not in custom and i not in columns.DEFAULT_COLUMNS]
+    if unknown:
+        raise ValueError(f"unknown columns: {', '.join(unknown)}")
+    if len(set(ids)) != len(ids):
+        raise ValueError("a column is listed twice")
+    if "tpd3" not in ids:
+        raise ValueError("the Name column cannot be hidden")
+    view = project.find("view[@id='gantt-chart']")
+    if view is None:
+        view = etree.Element("view", id="gantt-chart")
+        resources = project.find("view[@id='resource-table']")
+        if resources is not None:
+            resources.addprevious(view)
+        else:
+            project.append(view)
+    names = {f.get("id", ""): f.get("name", "") for f in view.findall("field")}
+    for old in view.findall("field"):
+        view.remove(old)
+    for order, (field_id, width) in enumerate(layout):
+        name = names.get(field_id) or custom.get(field_id) or columns.DEFAULT_COLUMNS[field_id][0]
+        _insert_field(
+            view, etree.Element("field", id=field_id, name=name, width=str(max(int(width), 20)), order=str(order))
+        )
+
+
+def _insert_field(view: etree._Element, field: etree._Element) -> None:
+    """After the last field, before the options: the order GanttProject writes them in."""
+    fields = view.findall("field")
+    if fields:
+        fields[-1].addnext(field)
+        return
+    option = view.find("option")
+    if option is not None:
+        option.addprevious(field)
+    else:
+        view.append(field)

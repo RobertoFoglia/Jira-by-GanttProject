@@ -4,6 +4,7 @@ import pytest
 from lxml import etree
 
 from jira_gantt.gan import build_gan, validate
+from jira_gantt.gan.builder import add_view_column, set_view_columns
 from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.plan import build_plan
 from jira_gantt.workdays import WorkCalendar
@@ -67,11 +68,16 @@ def test_done_issue_is_complete_and_weblink_encoded(document: etree._ElementTree
 def test_visible_columns_order(document: etree._ElementTree) -> None:
     gantt = document.find("view[@id='gantt-chart']")
     assert gantt is not None
-    assert [(f.get("id"), f.get("name")) for f in gantt.findall("field")][:4] == [
+    assert [(f.get("id"), f.get("name")) for f in gantt.findall("field")] == [
         ("tpc0", "Jira ID"),
         ("tpd3", "Name"),
-        ("tpd15", "Notes"),
+        ("tpc3", "Assignee"),
         ("tpd6", "Duration"),
+        ("tpd5", "End date"),
+        ("tpd4", "Begin date"),
+        ("tpc2", "Status"),
+        ("tpd15", "Notes"),
+        ("tpd13", "Resources"),
     ]
 
 
@@ -169,3 +175,59 @@ def test_suspended_issue_is_written_as_linked_segments(fake_jira: FakeJira) -> N
     assert "Suspended 2026-10-08 → 2026-10-15" in (issue_task.element.findtext("notes") or "")
     allocated = {a.get("task-id") for a in tree.iter("allocation")}
     assert allocated == {str(first.id), str(second.id)}
+
+
+def fields(document: etree._ElementTree) -> list[tuple[str, str, str, str]]:
+    view = document.getroot().find("view[@id='gantt-chart']")
+    assert view is not None
+    return [(f.get("id", ""), f.get("name", ""), f.get("width", ""), f.get("order", "")) for f in view.findall("field")]
+
+
+def as_ganttproject_saves_it(document: etree._ElementTree) -> None:
+    """A view as GanttProject 3.3 writes it: localized names, a repeated order, the filter options after the fields."""
+    view = document.getroot().find("view[@id='gantt-chart']")
+    assert view is not None
+    view.set("zooming-state", "default:2")
+    for field in view.findall("field"):
+        field.set("name", {"tpd3": "Nome", "tpd6": "Durata"}.get(field.get("id", ""), field.get("name", "")))
+    view.find("field[@id='tpd6']").set("order", "2")  # type: ignore[union-attr]
+    for option in ("filter.completedTasks", "filter.overdueTasks"):
+        etree.SubElement(view, "option", id=option, value="false")
+
+
+def test_set_view_columns_rewrites_only_the_fields(document: etree._ElementTree) -> None:
+    as_ganttproject_saves_it(document)
+    set_view_columns(document.getroot(), [("tpc2", 120), ("tpd3", 300), ("tpd6", 60), ("tpc4", 90)])
+    assert fields(document) == [
+        ("tpc2", "Status", "120", "0"),
+        ("tpd3", "Nome", "300", "1"),  # the name GanttProject gave it stays
+        ("tpd6", "Durata", "60", "2"),
+        ("tpc4", "Story points", "90", "3"),  # shown for the first time: named after its custom column
+    ]
+    view = document.getroot().find("view[@id='gantt-chart']")
+    assert view is not None and view.get("zooming-state") == "default:2"
+    assert [child.tag for child in view] == ["field"] * 4 + ["option"] * 2  # fields first, as GanttProject writes
+    assert validate(document) == []
+
+
+@pytest.mark.parametrize(
+    ("layout", "message"),
+    [
+        ([("tpd3", 100), ("tpc99", 50)], "unknown columns: tpc99"),
+        ([("tpc0", 100)], "Name column cannot be hidden"),
+        ([("tpd3", 100), ("tpd3", 50)], "listed twice"),
+    ],
+)
+def test_set_view_columns_rejects(document: etree._ElementTree, layout: list[tuple[str, int]], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        set_view_columns(document.getroot(), layout)
+
+
+def test_add_view_column_goes_before_the_options(document: etree._ElementTree) -> None:
+    as_ganttproject_saves_it(document)
+    view = document.getroot().find("view[@id='gantt-chart']")
+    assert view is not None
+    view.remove(view.find("field[@id='tpd13']"))  # type: ignore[arg-type]
+    assert add_view_column(document.getroot(), "tpd13", "Resources", 160)
+    assert [child.tag for child in view][-3:] == ["field", "option", "option"]
+    assert fields(document)[-1][0] == "tpd13"

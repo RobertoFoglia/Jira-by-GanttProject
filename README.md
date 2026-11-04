@@ -59,6 +59,9 @@ uv run jira-gantt view                            # every stream in the browser,
 once under the bars, and the PULL button of a tab runs the pull of that stream. Click a column header to sort
 (Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
 switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
+Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:
+on the latest version the table is saved in the `.gan`, so GanttProject shows the same columns (reopen the file
+there if it is open).
 The push stays in the terminal.
 
 Plan in GanttProject on the latest version: `streams/<slug>/<slug>-latest.gan` (open it with Project → Open). The `.gan` is the source of truth: a pull

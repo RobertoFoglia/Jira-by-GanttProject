@@ -1,7 +1,8 @@
 // The toolbar: PULL, zoom, today, baselines and columns menus, theme.
 
 import { $, esc, store } from "./util.js";
-import { MAX_BASELINES, ZOOMS, columnsOf, defaultBaselines, modeOf, perFile, setPerFile, state } from "./state.js";
+import { MAX_BASELINES, ZOOMS, columnsOf, defaultBaselines, layoutInFile, modeOf, perFile, setPerFile, state } from "./state.js";
+import { currentShown, saveLayout } from "./layout.js";
 import { applyTheme, render } from "./app.js";
 import { scrollToToday } from "./chart.js";
 import { editInGanttProject, pull } from "./pull.js";
@@ -32,7 +33,7 @@ export function renderToolbar(view) {
       <button class="btn" id="columnsButton" aria-haspopup="true" aria-expanded="false">Columns <span class="meta">${columns.filter((c) => c.shown).length}/${columns.length}</span></button>
       <div class="menu" id="columnsMenu" role="menu">
         ${columns.map((c) => `<label><input type="checkbox" value="${esc(c.id)}"${c.shown ? " checked" : ""}${c.id === "tpd3" ? " disabled" : ""}> ${esc(c.name)}${c.visible ? "" : ' <span class="meta">(hidden in GanttProject)</span>'}</label>`).join("")}
-        <div class="hint"><button class="btn" id="resetColumns">As in GanttProject</button></div>
+        ${layoutInFile() ? '<div class="hint">Saved in the .gan: GanttProject shows the same table.</div>' : '<div class="hint">An older version: kept in this browser only. <button class="btn" id="resetColumns">As in the file</button></div>'}
       </div>
     </div>
     <span class="legend" aria-label="Baseline legend"><span><i style="background:var(--later)"></i>ends later</span><span><i style="background:var(--earlier)"></i>ends earlier</span><span><i style="background:var(--same)"></i>same end</span></span>`}
@@ -55,11 +56,13 @@ export function renderToolbar(view) {
     setPerFile(view, "baselines", picked);
     render({ keepScroll: true, reopen: "baselines" });
   });
-  bindMenu("columnsButton", "columnsMenu", (box, menu) => {
-    setPerFile(view, "columns", [...menu.querySelectorAll("input:checked")].map((b) => b.value));
-    render({ keepScroll: true, reopen: "columns" });
+  bindMenu("columnsButton", "columnsMenu", (box) => {
+    // the order stays: a column shown again goes at the end, a hidden one leaves its place
+    const shown = currentShown(view).filter((c) => c.id !== box.value);
+    if (box.checked) shown.push({ id: box.value, width: columns.find((c) => c.id === box.value).width });
+    saveLayout(view, shown);  // the redraw keeps the menu open
   });
-  $("resetColumns").onclick = () => { setPerFile(view, "columns", null); setPerFile(view, "widths", {}); render({ keepScroll: true }); };
+  $("resetColumns")?.addEventListener("click", () => { setPerFile(view, "columns", null); setPerFile(view, "widths", {}); render({ keepScroll: true }); });
 }
 
 function bindMenu(buttonId, menuId, onChange) {

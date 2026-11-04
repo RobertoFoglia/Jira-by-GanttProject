@@ -65,6 +65,8 @@ $("chartBody").addEventListener("scroll", () => {
   if (!labelsQueued) { labelsQueued = true; requestAnimationFrame(() => { labelsQueued = false; stickLabels(); }); }
 });
 $("tableBody").addEventListener("scroll", () => { $("tableHead").scrollLeft = $("tableBody").scrollLeft; });
+// the header can scroll on its own too (keyboard focus on a column out of view): the rows follow it
+$("tableHead").addEventListener("scroll", () => { $("tableBody").scrollLeft = $("tableHead").scrollLeft; });
 $("tableBody").addEventListener("wheel", (event) => {
   if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) { $("chartBody").scrollTop += event.deltaY; event.preventDefault(); }
 }, { passive: false });

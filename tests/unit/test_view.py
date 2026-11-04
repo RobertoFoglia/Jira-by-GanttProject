@@ -44,12 +44,12 @@ def test_columns_are_those_of_the_ganttproject_table(store: StreamStore) -> None
     assert shown == [
         "Jira ID",
         "Name",
-        "Notes",
-        "Duration",
-        "Begin date",
-        "End date",
-        "Status",
         "Assignee",
+        "Duration",
+        "End date",
+        "Begin date",
+        "Status",
+        "Notes",
         "Resources",
     ]
     hidden = {column.name for column in view.columns if not column.visible}

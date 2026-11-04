@@ -104,3 +104,28 @@ def test_edit_never_opens_an_older_version(viewer: Viewer, store: StreamStore, o
     status, answer = call(viewer, "/api/gantts/1/edit", data={}, **{"X-Viewer-Token": viewer.token})
     assert status == 400 and "never changed" in answer["error"] and opened == []
     assert call(viewer, "/api/gantts")[1][1]["editable"] is False
+
+
+def test_columns_are_saved_in_the_latest_version(viewer: Viewer, store: StreamStore) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    columns = [{"id": "tpc2", "width": 120}, {"id": "tpd3", "width": 300}]
+    loaded = call(viewer, "/api/gantts/0")[1]["revision"]
+    assert call(viewer, "/api/gantts/0/columns", data={"revision": loaded, "columns": columns})[0] == 403
+    status, answer = call(viewer, "/api/gantts/0/columns", data={"revision": loaded, "columns": columns}, **token)
+    assert status == 200 and answer["revision"] != loaded and answer["open_in_ganttproject"] is False
+    shown = [c["name"] for c in call(viewer, "/api/gantts/0")[1]["columns"] if c["visible"]]
+    assert shown == ["Status", "Name"]
+    stale = call(viewer, "/api/gantts/0/columns", data={"revision": loaded, "columns": columns}, **token)
+    assert stale[0] == 409 and "reload" in stale[1]["error"]
+    bad = call(
+        viewer, "/api/gantts/0/columns", data={"revision": answer["revision"], "columns": [{"id": "x"}]}, **token
+    )
+    assert bad[0] == 400
+
+
+def test_columns_of_an_older_version_are_not_saved(viewer: Viewer, store: StreamStore) -> None:
+    viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
+    loaded = call(viewer, "/api/gantts/1")[1]["revision"]
+    data = {"revision": loaded, "columns": [{"id": "tpd3", "width": 300}]}
+    status, answer = call(viewer, "/api/gantts/1/columns", data=data, **{"X-Viewer-Token": viewer.token})
+    assert status == 400 and "never changed" in answer["error"]

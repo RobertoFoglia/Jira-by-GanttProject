@@ -48,3 +48,22 @@ JIRA_COLUMNS: Final = (
     (RELEASED_ON, "date"),
     (SEGMENT_OF, "text"),  # new columns are always appended at the end, so existing ids never change
 )
+
+# TaskDefaultColumn of GanttProject (verified in 3.3): id → (name shown, width). They need no taskproperty.
+DEFAULT_COLUMNS: Final = {
+    "tpd0": ("Type", 40),
+    "tpd1": ("Priority", 70),
+    "tpd2": ("Info", 40),
+    "tpd3": ("Name", 320),
+    "tpd4": ("Begin date", 100),
+    "tpd5": ("End date", 100),
+    "tpd6": ("Duration", 70),
+    "tpd7": ("Completion", 80),
+    "tpd8": ("Coordinator", 140),
+    "tpd9": ("Predecessors", 110),
+    "tpd10": ("ID", 50),
+    "tpd11": ("Outline number", 90),
+    "tpd13": ("Resources", 160),
+    "tpd14": ("Color", 80),
+    "tpd15": ("Notes", 200),
+}

@@ -31,24 +31,6 @@ from jira_gantt.workdays import WorkCalendar
 
 _MARGIN_DAYS = 7
 _PRIORITIES = {"3": "Lowest", "0": "Low", "1": "Normal", "2": "High", "4": "Highest"}
-# TaskDefaultColumn of GanttProject: id → (name shown, width)
-_DEFAULT_COLUMNS = {
-    "tpd0": ("Type", 40),
-    "tpd1": ("Priority", 70),
-    "tpd2": ("Info", 40),
-    "tpd3": ("Name", 320),
-    "tpd4": ("Begin date", 100),
-    "tpd5": ("End date", 100),
-    "tpd6": ("Duration", 70),
-    "tpd7": ("Completion", 80),
-    "tpd8": ("Coordinator", 140),
-    "tpd9": ("Predecessors", 110),
-    "tpd10": ("ID", 50),
-    "tpd11": ("Outline number", 90),
-    "tpd13": ("Resources", 160),
-    "tpd14": ("Color", 80),
-    "tpd15": ("Notes", 200),
-}
 Kind = Literal["text", "int", "double", "date", "percent"]
 _DEFAULT_KINDS: dict[str, Kind] = {"tpd4": "date", "tpd5": "date", "tpd6": "int", "tpd7": "percent", "tpd10": "int"}
 _VALUE_KINDS: dict[str, Kind] = {"int": "int", "double": "double", "date": "date"}  # .gan valuetype → kind
@@ -212,18 +194,22 @@ def _columns(gan: GanFile) -> list[ViewColumn]:
     shown = [
         ViewColumn(
             id=f.get("id", ""),
-            name=custom.get(f.get("id", "")) or f.get("name", "") or _DEFAULT_COLUMNS.get(f.get("id", ""), ("", 0))[0],
+            name=custom.get(f.get("id", "")) or f.get("name", "") or _default_name(f.get("id", "")),
             width=int(f.get("width", "100")),
             visible=True,
             kind=kinds.get(f.get("id", ""), "text"),
         )
         for f in fields
-        if f.get("id", "") in custom or f.get("id", "") in _DEFAULT_COLUMNS
+        if f.get("id", "") in custom or f.get("id", "") in columns.DEFAULT_COLUMNS
     ]
     if not shown:  # a file without a saved view: GanttProject shows name, begin and end dates
         shown = [
             ViewColumn(
-                id=i, name=_DEFAULT_COLUMNS[i][0], width=_DEFAULT_COLUMNS[i][1], visible=True, kind=kinds.get(i, "text")
+                id=i,
+                name=_default_name(i),
+                width=columns.DEFAULT_COLUMNS[i][1],
+                visible=True,
+                kind=kinds.get(i, "text"),
             )
             for i in ("tpd3", "tpd4", "tpd5")
         ]
@@ -235,10 +221,14 @@ def _columns(gan: GanFile) -> list[ViewColumn]:
     ]
     hidden += [
         ViewColumn(id=i, name=name, width=width, visible=False, kind=kinds.get(i, "text"))
-        for i, (name, width) in _DEFAULT_COLUMNS.items()
+        for i, (name, width) in columns.DEFAULT_COLUMNS.items()
         if i not in ids
     ]
     return shown + hidden
+
+
+def _default_name(column_id: str) -> str:
+    return columns.DEFAULT_COLUMNS.get(column_id, ("", 0))[0]
 
 
 def _predecessors(gan: GanFile) -> dict[int, list[int]]:
