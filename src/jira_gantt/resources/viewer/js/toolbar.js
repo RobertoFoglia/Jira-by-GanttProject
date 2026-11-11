@@ -19,7 +19,7 @@ export function renderToolbar(view) {
     ${tab.can_pull ? '<button class="btn primary" id="pull" title="Read Jira and add a new version of this stream">PULL</button>' : '<span class="meta" title="A file given by path: no pull">Read-only file</span>'}
     ${tab.can_push ? '<button class="btn" id="push" title="Write the dates, estimates, assignees and epics of this version to Jira: a preview first, nothing is written without your confirmation">PUSH</button>' : ""}
     <button class="btn" id="edit" title="${editTitle}"${tab.editable ? "" : " disabled"}>✎ Edit in GanttProject</button>
-    ${resources ? "" : `<button class="btn toggle" id="inProgress" aria-pressed="${openOnly()}" title="Hide the closed issues: Approved, Done and Released (I)">In progress</button>`}
+    ${resources ? "" : `<button class="btn toggle" id="inProgress" aria-pressed="${openOnly()}" title="Hide the closed issues: Approved, Done and Released (I)">To do</button>`}
     <div class="seg" role="group" aria-label="Chart"><button type="button" data-mode="tasks" aria-pressed="${!resources}" title="Tasks (R)">Tasks</button><button type="button" data-mode="resources" aria-pressed="${resources}" title="Resources and their load (R)">Resources</button></div>
     <div class="group"><span class="meta">Zoom</span><div class="seg" role="group" aria-label="Zoom">${zoomButtons}</div></div>
     <button class="btn" id="today" title="Scroll to today (T)">Today</button>
