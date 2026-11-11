@@ -92,7 +92,10 @@ def record_for(
     now: datetime,
     source: int | None,
     columns_added: list[str] | None = None,
+    jira_parents: dict[str, str | None] | None = None,
 ) -> bytes:
+    """`jira_parents`: issues moved by hand in the Gantt and not on Jira yet, with their parent on Jira. Recorded as
+    written, so the push still sees them as moves to write."""
     record = VersionRecord(
         stream=slug,
         version=version,
@@ -101,6 +104,7 @@ def record_for(
         source_version=source,
         tasks=planning_state(gan),
         columns_added=columns_added or [],
+        parents=gan.parent_keys() | (jira_parents or {}),
     )
     return record.model_dump_json(indent=2).encode("utf-8")
 

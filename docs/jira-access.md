@@ -11,8 +11,9 @@ language where a name is unavoidable.
 ## Rule 1: Jira is read for the `.gan` and written only by the push, and only planning fields
 
 - **Read**: to generate the `.gan` (`stream create`, `pull`).
-- **Write**: only with `jira-gantt push --apply`, which writes back to Jira the planning decided in the Gantt for
-  issues already in the `.gan` ("Jira ID" column). Issues, summary, status, assignee, links, comments, transitions and
+- **Write**: only with `jira-gantt push --apply` (or the PUSH button of the viewer, after its preview and a
+  confirmation), which writes back to Jira the planning decided in the Gantt for
+  issues already in the `.gan` ("Jira ID" column). Issues, summary, status, links, comments, transitions and
   attachments stay untouched. Manual tasks, without a key, stay only in the Gantt.
 - The `src/jira_gantt/jira/` package exposes only the reads below and one write function,
   `JiraClient.update_planning(key, update, fields)`, which builds the `PUT` body itself and rejects any other field.
@@ -29,6 +30,10 @@ language where a name is unavoidable.
    | working days (sum of the segments) × (100 − % complete) / 100 × 8h, only for issues without child issues | `remainingEstimate` |
    | working days × 8h, only if empty on Jira | `originalEstimate` |
    | resource allocated to the work of the issue (Jira display name), when different | `assignee`, resolved among the users assignable to the issue; unknown or ambiguous names are skipped, a task without resources never unassigns |
+   | epic of a story or task moved by hand in the Gantt (its parent differs from the one recorded in the `.plan.json`) | Epic Link (the epic key; `null` outside every epic) |
+
+   A sub-task moved by hand is only listed "to move by hand on Jira": the REST API of Jira Data Center cannot change
+   the parent of a sub-task. Moves are points of attention, so the confirmation is always asked.
 
    Stories with sub-tasks get dates only, because Jira sums the sub-task estimates. Issues still "to estimate" with
    the provisional duration are skipped: estimates are never invented. Values changed on Jira after the last pull are
@@ -39,7 +44,7 @@ language where a name is unavoidable.
 
 | Write endpoint | Allowed body |
 |---|---|
-| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "<Target start>": "…", "<Target end>": "…", "<Start Date>": "…", "timetracking": {"remainingEstimate": "<n>h", "originalEstimate": "<n>h"}, "assignee": {"name": "<username>"}}}`, each only when it changes; `originalEstimate` only if empty on Jira |
+| `PUT /rest/api/2/issue/{key}` | `{"fields": {"duedate": "YYYY-MM-DD", "<Target start>": "…", "<Target end>": "…", "<Start Date>": "…", "timetracking": {"remainingEstimate": "<n>h", "originalEstimate": "<n>h"}, "assignee": {"name": "<username>"}, "<Epic Link>": "<epic key>" \| null}}`, each only when it changes; `originalEstimate` only if empty on Jira |
 
 | Read endpoint | Why |
 |---|---|

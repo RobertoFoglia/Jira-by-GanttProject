@@ -38,5 +38,19 @@ export const NUMERIC = new Set(["tpd6", "tpd7", "tpd10"]);
 
 export const barText = (task) => `${task.key || task.name.slice(0, 16)}  ${task.complete}%`;
 
+/** Phases of a closed issue, hidden by the "In progress" button (Approved, Done, Released…: the stream workflow). */
+export const CLOSED_PHASES = new Set(["ready", "released"]);
+export const openOnly = () => Boolean(store.get("openOnly", false));
+
+/** The tasks without the closed issues and everything below them, when "In progress" is on. */
+export function openTasks(tasks) {
+  if (!openOnly()) return tasks;
+  const hidden = new Set();
+  return tasks.filter((task) => {
+    if (CLOSED_PHASES.has(task.phase) || (task.parent !== null && hidden.has(task.parent))) { hidden.add(task.id); return false; }
+    return true;
+  });
+}
+
 /** "tasks" or "resources": the chart shown for this file. */
 export const modeOf = (view) => perFile(view, "mode", "tasks");

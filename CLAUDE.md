@@ -39,14 +39,16 @@ Each stream has **one `.gan` file representing it**, which evolves through **suc
 
 ## Source of truth: the `.gan` file
 
-The **latest `.gan` version of a stream is the source of truth** of the plan: structure, dates, durations,
-dependencies, task names and manual tasks. Therefore:
+The **latest `.gan` version of a stream is the source of truth** of the plan: dates, durations, dependencies, manual
+tasks, notes and colors. Therefore:
 
-- **From Jira to the `.gan`** only **additions** arrive (new issues in the perimeter) plus updates of the
-  **informational columns** (Status, Assignee, Type, Story points, Jira due date, % complete = 100 for Done issues).
-  Whatever on Jira contradicts the `.gan` (estimate, due date, summary, parent epic) is **not applied**: it goes into
-  the differences report.
-- **From the `.gan` to Jira** due dates and estimates are written, and on conflict the `.gan` wins.
+- **From Jira to the `.gan`** arrive the **additions** (new issues in the perimeter), the **removals** (issues gone
+  from the perimeter leave the new version), the **tree** (an issue moved on Jira to another epic or story moves in
+  the Gantt, keeping everything it holds) and the **informational columns** (Status, Assignee, Type, Story points,
+  Jira due date, % complete = 100 for Done issues). Whatever on Jira contradicts the planning of the `.gan`
+  (estimate, due date) is **not applied**: it goes into the differences report.
+- **From the `.gan` to Jira** due dates, estimates, assignees and the epic of the stories moved by hand are written,
+  and on conflict the `.gan` wins.
 
 ## Streams: naming and versions
 
@@ -59,7 +61,7 @@ dependencies, task names and manual tasks. Therefore:
 | Jira snapshot of the version | next to the `.gan`, same name: `.export.json` | `digital-signature-v001-2026-10-22.export.json` |
 | Version report | next to the `.gan`: `.diff.md` | `digital-signature-v001-2026-10-22.diff.md` |
 | Progress report | `streams/<slug>/history/status-YYYY-MM-DD.md`, written by `status` (a second one on the same day gets `-2`); its header says when Jira was read for the version (date, hours and minutes, Rome time) | `status-2026-10-29.md` |
-| Version record | next to the `.gan`: `.plan.json`, the planning the application wrote (start, duration, % by Jira ID), origin (create, pull, rollback) and source version | `digital-signature-v002-2026-10-29.plan.json` |
+| Version record | next to the `.gan`: `.plan.json`, the planning the application wrote (start, duration, % by Jira ID), the parent of every issue as written (`parents`: an issue moved by hand keeps there its parent on Jira until pushed), origin (create, pull, rollback) and source version | `digital-signature-v002-2026-10-29.plan.json` |
 | Inside the `.gan` | `<project name>` = stream name; `<description>` = description and perimeter; epics are the top-level tasks | `name="Digital signature"` |
 | Baselines | `Stream created` (in `v001`); `Before pull YYYY-MM-DD HH:MM` (at every pull, the dates of the previous version); `Week YYYY-Www` (weekly) | `Before pull 2026-10-29 09:00` |
 
@@ -77,12 +79,14 @@ dependencies, task names and manual tasks. Therefore:
 
 | Topic | Decision |
 |---|---|
-| Stream perimeter | the **union** of **tickets** (any type: each ticket with everything below it, epic → stories and tasks → sub-tasks) and **JQL queries** (the results and their sub-tasks), plus the ancestors as containers, **minus the excluded issues** (with their sub-tasks; the stories of an excluded epic stay, without the epic). A non-existent ticket blocks the run. The older form (`ticket`, single `jql`) is still read. Changes are recorded in `perimeter_history`; issues added or removed enter or leave the Gantt at the next pull, removed ones stay marked as removed from the perimeter |
+| Stream perimeter | the **union** of **tickets** (any type: each ticket with everything below it, epic → stories and tasks → sub-tasks) and **JQL queries** (the results and their sub-tasks), plus the ancestors as containers, **minus the excluded issues** (with their sub-tasks; the stories of an excluded epic stay, without the epic). A non-existent ticket blocks the run. The older form (`ticket`, single `jql`) is still read. Changes are recorded in `perimeter_history`; issues added or removed enter or leave the Gantt at the next pull |
 | Output | native `.gan` only. MSPDI and MPX do not carry baselines, neither on import nor on export (verified in the code) |
 | Base of each version | `pull` copies the latest version: everything is kept (manual tasks, notes, colors, resources, views, baselines, dates, durations). The previous files are never touched; `rollback vNNN` adds a new version identical to an older one |
-| Issues already present | matched **only by Jira ID** (the key never changes; if an issue moves to another project, Jira answers to the old key and the column is updated). **From Jira**: name (summary), informational columns, status, and the **dates of issues started, ready, released or discarded** (facts of the history). **From the `.gan`**: structure, dependencies, manual tasks, colors chosen by hand, the user's text in notes, and the **dates of to-do issues**; Jira estimates and due dates that differ go into the report. % complete: 100 when ready; otherwise from Jira, unless changed in the `.gan` and not yet pushed |
+| Issues already present | matched **only by Jira ID** (the key never changes; if an issue moves to another project, Jira answers to the old key and the column is updated). **From Jira**: name (summary), informational columns, status, and the **dates of issues started, ready, released or discarded** (facts of the history). **From the `.gan`**: dependencies, manual tasks, colors chosen by hand, the user's text in notes, and the **dates of to-do issues**; Jira estimates and due dates that differ go into the report. % complete: 100 when ready; otherwise from Jira, unless changed in the `.gan` and not yet pushed |
 | New issues | nested under their story or epic; duration from the estimate (28,800 s = 1 day); FS from "blocks" links; they start on the stream `start_date` (if missing: the day of the run) or after their predecessors; without an estimate they last 1 day with "Estimate source" = "to estimate" |
-| Issues gone from the perimeter | they stay in the file, with Status = "removed from perimeter (date)" if the issue still exists on Jira, "no longer in Jira (date)" otherwise; light grey |
+| Tree (decided on 2026-11-11) | at every pull each issue goes **under its Jira parent** (sub-task → story, story or task → epic, otherwise the "No epic" group), as the **same task**: id (so the baselines), dates, notes, dependencies, allocations and the tasks below it stay. The order of the children is the one of the `.gan` (a moved issue goes last under its new parent). **Moved by hand** in GanttProject = the parent in the `.gan` differs from the one recorded in the `.plan.json`: the `.gan` wins (even if the issue moved on Jira too), the report lists it and the push writes the Epic Link; records older than this (no `parents`) follow Jira. The report lists the moves ("Moved in the tree, as on Jira", "Moved by hand in the Gantt, kept") |
+| Issues gone from the perimeter | **deleted from the new version** with everything below them, manual tasks included, together with the dependencies on them and their allocations; the previous versions keep them. Gone = moved under an issue outside the stream, no longer under an issue of the stream, removed with `stream remove`, excluded, or deleted on Jira; the report lists them with the reason. Ids of deleted tasks are never given to new tasks (the baselines keep them) |
+| Incomplete read | every issue of the previous version (its `.export.json`) and of the `.gan` must come back from Jira or have a reason (moved, out of the perimeter, deleted). One still under an issue whose children are read (an epic of the tickets, a story or task of the perimeter), but not returned, means an incomplete read: the pull **stops** without writing anything |
 | Changes not yet pushed | before a pull, the latest `.gan` is compared with the planning Jira knows (the last push of that version, otherwise its `.plan.json`, otherwise the "Stream created" baseline). If start, duration or % changed by hand and were never pushed, the pull **stops** and suggests `push`; with `pull --merge` the `.gan` keeps them and the report lists them |
 | First version of a stream | generated entirely from Jira, with the same rules as new issues, and it already contains a **"Stream created"** baseline with the dates of every task (summaries included) as created: it is the starting reference of the stream |
 | Stream workflow | each stream maps Jira **status names to phases** in the `[workflow]` section of `stream.toml` (`models/workflow.py`): to do, in progress, in review, ready, released, suspended, discarded. The Jira category is not reliable (in the real workflow Approved and Released are both *done*, and "Working" is *done* by mistake, mapped to in progress). Defaults come from the real workflow (English and Italian names), editable by hand per stream. Statuses missing from the map fall back to their category; missing or contradicting statuses are listed in the report |
@@ -94,7 +98,7 @@ dependencies, task names and manual tasks. Therefore:
 | Red flag | an open issue flagged on Jira (`Flagged`, e.g. "Impedimento") is **red** (blocked) and its note gets "Flagged (<value>) since YYYY-MM-DD: <flag comment>" in the application section; when the flag is removed the line disappears. The pull report lists flags added and removed; flags left on closed issues are ignored and listed as warnings |
 | Suspensions | periods in a suspended status (from the history: from entering it to the next transition) split the issue into **segments**: the issue task becomes a summary of "<key> part 1", "part 2"…, without a Jira ID but with the "Segment of" column, linked finish-to-start with a lag equal to the pause, so the pause stays empty. An open suspension lasts until the start date of the run, then the remaining work resumes. Segments have the status color of the issue (not lateness); allocations go on the segments; the note lists "Suspended since …" or "Suspended … → …". They belong to the application: every pull rewrites them, reusing their ids |
 | Calendar | Mon–Fri, Italian national holidays, also written in the `.gan` (with English names) |
-| Push (`.gan` → Jira) | for tasks with a "Jira ID" whose issue is not ready, released or discarded: start → **Target start** and **Start Date**; end (last working day) → **Due date** and **Target end**; for issues without child issues, **remaining estimate = working days (sum of the segments) × (100 − % complete) / 100 × 8h**, original estimate = working days × 8h only if empty on Jira. Stories with sub-tasks get dates only (Jira sums the sub-task estimates). Only values different from the current ones on Jira are written. Issues still "to estimate" with the provisional duration are skipped (estimates are never invented) |
+| Push (`.gan` → Jira) | for tasks with a "Jira ID" whose issue is not ready, released or discarded: start → **Target start** and **Start Date**; end (last working day) → **Due date** and **Target end**; for issues without child issues, **remaining estimate = working days (sum of the segments) × (100 − % complete) / 100 × 8h**, original estimate = working days × 8h only if empty on Jira. Stories with sub-tasks get dates only (Jira sums the sub-task estimates). Only values different from the current ones on Jira are written. Issues still "to estimate" with the provisional duration are skipped (estimates are never invented). A story or task **moved by hand** under another epic (or outside every epic) → **Epic Link** (removed outside every epic); a sub-task moved by hand is listed "to move by hand on Jira" (Jira Data Center cannot change the parent of a sub-task through REST); a story under a story is not representable and skipped. Moves are points of attention: the confirmation is always asked |
 | Assignee | in the Gantt the assignee of an issue is the **resource allocated** to its work (the task, or its segments; the responsible one first), named with the Jira display name; the "Assignee" column is information only. **Pull**: the allocation follows the Jira assignee, unless changed in the Gantt and not pushed (then the pull stops, or keeps it with `--merge`). **Push**: a different resource becomes the Jira assignee, resolved among the users assignable to the issue (`GET /user/assignable/search`); an unknown or ambiguous name is skipped; a task without resources never unassigns; stories with sub-tasks have no assignee of their own |
 | Resources | at creation and at every pull, **everyone assignable in the Jira projects of the stream** (projects from the issue keys; `GET /user/assignable/search?project=…`, active users only) becomes a GanttProject resource, named with the Jira display name, even if not allocated yet. Resources are never removed; the pull report lists the new ones. Only display name and username are kept (`export.json` `users`), never e-mail or other personal data |
 | Manual tasks (no key) | they stay only in the Gantt; the push does not create issues |
@@ -110,7 +114,8 @@ dependencies, task names and manual tasks. Therefore:
 | – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
 | – | Automatic weekly baselines; progress report for PMs (ready this week, slips against a baseline, blocked, suspended, at risk, ending in two weeks) | `status [--baseline]` | done (2026-10-26) |
 | – | Several Gantts at the same time: one GanttProject instance per stream (macOS) | `open [SLUG\|PATH…]` | done (2026-10-29) |
-| – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, PULL button per stream. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit). Sorting by column inside the hierarchy (Shift+click for more columns), a filter field per column (text contains/`=`/`!`; numbers `>5`, `2..5`; dates `2026-10`, `a..b`; ancestors kept, dimmed), Tasks / Resources switch (resource load per working day like GanttProject: under 100%, 100%, overloaded), **Edit in GanttProject** button (the latest version only, one instance per file, confirmation for a second one); table rows tinted with the status color of their bar (a flat, light tint, 10% in the light theme and 16% in the dark one, and a 3px accent on the left; every text stays at least 4.5:1, WCAG AA); columns moved by dragging the headers (or Alt+←/→), resized and shown/hidden: **saved in the task table of the latest `.gan`**, so GanttProject shows the same (older versions: in the browser only); sort, filters and mode remembered per file in the browser | `view [SLUG\|PATH…] [--port] [--no-browser]` | done (2026-10-29) |
+| – | The tree follows Jira at every pull (moves, removals, incomplete reads stop the pull); the push writes the epic of the stories moved by hand | `pull`, `push` | done (2026-11-11) |
+| – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, **PULL** and **PUSH** buttons per stream (the push in two steps: preview, then writing after a confirmation; both show the output of the CLI in a panel, with Copy), **In progress** button (I) hiding the closed issues, ready and released (Approved, Done, Released…) with what is below them. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit). Sorting by column inside the hierarchy (Shift+click for more columns), a filter field per column (text contains/`=`/`!`; numbers `>5`, `2..5`; dates `2026-10`, `a..b`; ancestors kept, dimmed), Tasks / Resources switch (resource load per working day like GanttProject: under 100%, 100%, overloaded), **Edit in GanttProject** button (the latest version only, one instance per file, confirmation for a second one); table rows tinted with the status color of their bar (a flat, light tint, 10% in the light theme and 16% in the dark one, and a 3px accent on the left; every text stays at least 4.5:1, WCAG AA); columns moved by dragging the headers (or Alt+←/→), resized and shown/hidden: **saved in the task table of the latest `.gan`**, so GanttProject shows the same (older versions: in the browser only); sort, filters and mode remembered per file in the browser | `view [SLUG\|PATH…] [--port] [--no-browser]` | done (2026-10-29) |
 
 # Technology stack
 
@@ -244,7 +249,7 @@ uv run jira-gantt versions digital-signature  # versions with date, origin, task
 uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
 uv run jira-gantt status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
 uv run jira-gantt open [digital-signature …]  # each Gantt in its own GanttProject instance; every stream by default
-uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765, one tab each, PULL button; Ctrl+C stops it
+uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765, one tab each, PULL and PUSH buttons; Ctrl+C stops it
 uv run jira-gantt verify streams/digital-signature/history/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
 uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
 uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation
@@ -258,15 +263,18 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
 # Rules
 
 - **Jira is read to generate the `.gan` and written only by the push**, and only due date, Target start/end, Start
-  Date, estimates and assignee of issues already in the `.gan`. No other write: no new issues, no summary, status,
+  Date, estimates, assignee and Epic Link of issues already in the `.gan`. No other write: no new issues, no summary, status,
   links, comments, transitions or attachments. Only the endpoints and fields listed in "Jira access".
 - **The push always has two steps**: first the preview, without writes (`jira-gantt push <slug>`), then applying it
   only with `--apply`, after the user's confirmation. Every application leaves a log
   `streams/<slug>/history/push-YYYY-MM-DD-vNNN.md` (copied to `<slug>-latest.push.md`, shown in the terminal) (issue, field, Jira value before, value written) and the planning written
   (`.json`), so the next pull knows it is on Jira. Claude never runs `--apply` without the user's explicit request.
-- **The browser viewer can pull, never push.** It listens on 127.0.0.1 only; every write (`POST …/pull`, `…/edit`,
-  `…/columns`) needs the session token of the page and a local Host/Origin. Changes not yet pushed stop the pull
-  there too, and the page offers the merge after a confirmation.
+- **The browser viewer can pull and push** (decided on 2026-11-11), with the same two steps: the PUSH button shows the
+  preview (nothing written) and writes that same preview only after the user's confirmation in the page (always
+  asked, with the points of attention); it is refused if the file changed after the preview or the preview is older
+  than 15 minutes. It listens on 127.0.0.1 only; every write (`POST …/pull`, `…/push`, `…/edit`, `…/columns`) needs
+  the session token of the page and a local Host/Origin. Changes not yet pushed stop the pull there too, and the page
+  offers the push or the merge.
 - **The viewer writes into a version only the task table of the latest one** (`POST …/columns`,
   `services/table_layout.py`): order, widths and visible columns, i.e. the `<field>`s of `<view id="gantt-chart">`,
   as GanttProject does when it saves. Only if the file did not change since the page read it (revision check: a save
@@ -337,7 +345,8 @@ The project calls Jira **itself**, with its own REST client.
     - `GET /rest/api/2/project/{key}`: issue types.
   - **Only write**: `PUT /rest/api/2/issue/{key}` (`JiraClient.update_planning`), with the body limited to `duedate`,
     the Target start, Target end and Start Date custom fields, `timetracking` (`remainingEstimate`, plus
-    `originalEstimate` only if empty on Jira) and `assignee` (`{"name": <username>}`). The client builds the body
+    `originalEstimate` only if empty on Jira), `assignee` (`{"name": <username>}`) and the Epic Link custom field (the
+    epic key, or `null` to remove it: a story moved by hand in the Gantt). The client builds the body
     itself and rejects any other field or path. Estimates are written in **hours** (days × 8h), so they do not depend
     on how many hours "1d" is worth in Jira.
 - **Push mapping**:

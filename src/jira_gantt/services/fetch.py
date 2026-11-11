@@ -42,6 +42,7 @@ class FetchResult:
     field_ids: FieldIds
     warnings: list[str] = field(default_factory=list)
     users: list[JiraUser] = field(default_factory=list)
+    expanded: set[str] = field(default_factory=set)  # issues whose children were read: epics, stories and tasks
 
 
 def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Workflow | None = None) -> FetchResult:
@@ -51,18 +52,23 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Work
     excluded = set(perimeter.exclude)
     seeds: list[str] = []
     containers: list[str] = []
+    expanded: set[str] = set()
     if perimeter.tickets:
         seeds += collector.add_by_template(JQL_BY_KEY, perimeter.tickets)
         missing = [key for key in perimeter.tickets if key not in collector.issues]
         if missing:
             raise JiraRequestError(f"tickets not found on Jira (or not visible with this token): {', '.join(missing)}")
-        collector.add_epic_children([k for k in seeds if collector.issues[k].kind is IssueKind.EPIC])
+        epics = [k for k in seeds if collector.issues[k].kind is IssueKind.EPIC]
+        collector.add_epic_children(epics)
+        expanded.update(epics)
         containers += [k for k, issue in collector.issues.items() if issue.kind in _CONTAINERS]
     for jql in perimeter.jqls:
         found = collector.add_jql(jql)
         seeds += [key for key in found if key not in seeds]
         containers += [k for k in found if collector.issues[k].kind in _CONTAINERS]
-    collector.add_by_template(JQL_CHILDREN_BY_PARENT, [k for k in containers if k not in excluded])
+    parents = [k for k in containers if k not in excluded]
+    collector.add_by_template(JQL_CHILDREN_BY_PARENT, parents)
+    expanded.update(parents)
 
     collector.add_ancestors(excluded)
     collector.exclude(excluded)
@@ -73,7 +79,20 @@ def fetch_stream_issues(client: JiraClient, perimeter: Perimeter, workflow: Work
     if ids.epic_link is None:
         collector.warnings.append('"Epic Link" field not found: the epic → story hierarchy uses the parent field')
     users = _project_users(client, collector.issues, collector.warnings)
-    return FetchResult(collector.issues, seeds, ids, collector.warnings, users)
+    return FetchResult(collector.issues, seeds, ids, collector.warnings, users, expanded)
+
+
+def lookup_issues(
+    client: JiraClient, keys: Iterable[str], ids: FieldIds, workflow: Workflow | None = None
+) -> dict[str, JiraIssue | None]:
+    """Issues no longer in the perimeter, one key at a time: where they are now (an issue moved to another project
+    answers to its old key with the new one), None if deleted or not visible."""
+    fields = ["summary", "status", "issuetype", "parent", *([ids.epic_link] if ids.epic_link else [])]
+    found: dict[str, JiraIssue | None] = {}
+    for key in dict.fromkeys(keys):
+        raw = client.search(JQL_BY_KEY.format(keys=key), fields, lenient=True)
+        found[key] = to_issue(raw[0], ids, workflow) if raw else None
+    return found
 
 
 def _project_users(client: JiraClient, issues: dict[str, JiraIssue], warnings: list[str]) -> list[JiraUser]:

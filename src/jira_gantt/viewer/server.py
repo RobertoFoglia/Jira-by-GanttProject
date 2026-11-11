@@ -4,10 +4,12 @@
   once, through Server-Sent Events (`/api/events`): a save in GanttProject or a pull refreshes the tab.
 - Moving, resizing, showing or hiding columns (`POST /api/gantts/<i>/columns`) saves the task table into the latest
   version, as GanttProject does, only if the file did not change since the page read it.
-- The PULL button (`POST /api/gantts/<i>/pull`) runs the same pull as the CLI; the EDIT button
-  (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version. The push is
-  never available here. Every POST needs the session token of the page and a local Host/Origin, so another web page
-  cannot trigger it.
+- The PULL button (`POST /api/gantts/<i>/pull`) runs the same pull as the CLI; the PUSH button
+  (`POST /api/gantts/<i>/push`) the same push, in two steps: the preview (`{"apply": false}`, nothing written), then,
+  after the user's confirmation on the page, the writing of that same preview (`{"apply": true}`), refused if the file
+  changed in between. Both answer with the output the CLI prints, shown on the page. The EDIT button
+  (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version. Every POST
+  needs the session token of the page and a local Host/Origin, so another web page cannot trigger it.
 """
 
 import json
@@ -16,7 +18,7 @@ import secrets
 import socketserver
 import threading
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import dataclass
 from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -29,7 +31,8 @@ from lxml import etree
 from jira_gantt.config import ConfigError
 from jira_gantt.gan import GanValidationError
 from jira_gantt.jira.errors import JiraError
-from jira_gantt.services.pull import PullResult, UnexportedChangesError
+from jira_gantt.models.workflow import Workflow
+from jira_gantt.services.pull import UnexportedChangesError
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.table_layout import StaleFileError, save_columns
 from jira_gantt.services.targets import Target, resolve_targets
@@ -40,8 +43,29 @@ _STATIC = re.compile(r"^(viewer\.css|js/[a-z]+\.js)$")  # the only files served 
 _CONTENT_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 KEEPALIVE_S = 15.0
 
-PullFunction = Callable[[str, bool], PullResult]  # (slug, merge) → result
+
+@dataclass(frozen=True)
+class PushPlan:
+    """A push preview: what the CLI prints, the issues it would write, the points of attention, and the preview
+    itself, handed back unchanged to apply it."""
+
+    output: str
+    issues: int
+    points: int
+    preview: object
+
+
+@dataclass(frozen=True)
+class RunOutput:
+    output: str  # what the CLI prints
+    ok: bool = True
+
+
+PullFunction = Callable[[str, bool], str]  # (slug, merge) → the output of the pull
+PushPreviewFunction = Callable[[str], PushPlan]  # slug → the preview, nothing written
+PushApplyFunction = Callable[[object], RunOutput]  # a preview → the output of the push
 EditFunction = Callable[[Target], object]  # opens the file in GanttProject
+PREVIEW_TTL_S = 15 * 60  # an older preview must be made again before writing
 
 
 class Viewer:
@@ -54,7 +78,8 @@ class Viewer:
         *,
         pull: PullFunction,
         today: Callable[[], date],
-        on_pull: Callable[[PullResult], None] | None = None,
+        push_preview: PushPreviewFunction | None = None,
+        push_apply: PushApplyFunction | None = None,
         edit: EditFunction | None = None,
         now: Callable[[], datetime] = datetime.now,
         interval: float = WATCH_INTERVAL_S,
@@ -63,7 +88,9 @@ class Viewer:
         self.store = store
         self.pull_function = pull
         self.today = today
-        self.on_pull = on_pull
+        self.push_preview = push_preview
+        self.push_apply = push_apply
+        self.previews: dict[int, tuple[str, datetime, PushPlan]] = {}  # tab → (revision, when, preview)
         self.edit_function = edit
         self.now = now
         self.edited: dict[Path, datetime] = {}  # files opened in GanttProject from this page, and when
@@ -72,7 +99,7 @@ class Viewer:
         self.revisions = [revision(target) for target in self.targets]
         self.changed = threading.Condition()
         self.stopped = threading.Event()
-        self.pulling = threading.Lock()
+        self.busy = threading.Lock()  # one pull or push at a time
         self.port = 0  # set by make_server, once bound
 
     def target(self, index: int) -> Target:
@@ -85,6 +112,14 @@ class Viewer:
                 return target
             self.targets[index] = target
         return target
+
+    def workflow(self, target: Target) -> Workflow | None:
+        if target.slug is None:
+            return None
+        try:
+            return self.store.load(target.slug).workflow
+        except (StreamError, OSError, ValueError):
+            return None
 
     def watch(self) -> None:
         """Until stopped: a revision that changed and then stayed the same for one tick (a save completed) is
@@ -212,7 +247,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.FORBIDDEN, "missing or wrong viewer token")
             parts = self.path.strip("/").split("/")
             index = self._index(parts[2]) if len(parts) == 4 and parts[:2] == ["api", "gantts"] else None
-            if index is None or parts[3] not in ("pull", "edit", "columns"):
+            if index is None or parts[3] not in ("pull", "push", "edit", "columns"):
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             length = int(self.headers.get("Content-Length") or 0)
             try:
@@ -223,6 +258,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._edit(index, bool(body.get("again", False)))
             if parts[3] == "columns":
                 return self._columns(index, body)
+            if parts[3] == "push":
+                return self._push(index, bool(body.get("apply", False)))
             self._pull(index, bool(body.get("merge", False)))
 
         def _columns(self, index: int, body: dict[str, Any]) -> None:
@@ -264,7 +301,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
 
         def _view(self, index: int) -> None:
             try:
-                view = gantt_view(viewer.target(index), viewer.today())
+                target = viewer.target(index)
+                view = gantt_view(target, viewer.today(), viewer.workflow(target))
             except (OSError, ValueError, etree.XMLSyntaxError) as exc:  # e.g. GanttProject is still writing it
                 return self._error(HTTPStatus.SERVICE_UNAVAILABLE, f"the file cannot be read right now: {exc}")
             self._send(HTTPStatus.OK, view.model_dump_json().encode("utf-8"), "application/json")
@@ -295,28 +333,50 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             target = viewer.target(index)
             if target.slug is None:
                 return self._error(HTTPStatus.BAD_REQUEST, "this tab is a file, not a stream: nothing to pull")
-            if not viewer.pulling.acquire(blocking=False):
-                return self._error(HTTPStatus.CONFLICT, "a pull is already running")
+            if not viewer.busy.acquire(blocking=False):
+                return self._error(HTTPStatus.CONFLICT, "a pull or a push is already running")
             try:
-                result = viewer.pull_function(target.slug, merge)
+                output = viewer.pull_function(target.slug, merge)
             except UnexportedChangesError as exc:
                 changes = [change.describe() for change in exc.changes]
                 return self._error(HTTPStatus.CONFLICT, str(exc), changes=changes, can_merge=True)
             except (ConfigError, JiraError, StreamError, GanValidationError) as exc:
                 return self._error(HTTPStatus.BAD_GATEWAY, str(exc))
             finally:
-                viewer.pulling.release()
-            if viewer.on_pull is not None:
-                viewer.on_pull(result)
-            self._json(
-                HTTPStatus.OK,
-                {
-                    "summary": asdict(result.summary),
-                    "gan": str(result.gan.gan),
-                    "report": str(result.latest_report),
-                    "warning": result.latest_warning,
-                },
-            )
+                viewer.busy.release()
+            viewer.previews.clear()  # a new version: every preview is out of date
+            self._json(HTTPStatus.OK, {"output": output})
+
+        def _push(self, index: int, apply: bool) -> None:
+            target = viewer.target(index)
+            if viewer.push_preview is None or viewer.push_apply is None:
+                return self._error(HTTPStatus.NOT_IMPLEMENTED, "the push is not available here")
+            if target.slug is None or not target.editable:
+                return self._error(HTTPStatus.BAD_REQUEST, "the push writes the latest version of a stream: open it")
+            if apply:
+                stored = viewer.previews.pop(index, None)
+                if stored is None:
+                    return self._error(HTTPStatus.CONFLICT, "no preview to apply: make the preview first")
+                seen, at, plan = stored
+                if revision(target) != seen:
+                    return self._error(HTTPStatus.CONFLICT, "the file changed after the preview: make it again")
+                if (viewer.now() - at).total_seconds() > PREVIEW_TTL_S:
+                    return self._error(HTTPStatus.CONFLICT, "the preview is too old: make it again")
+            if not viewer.busy.acquire(blocking=False):
+                return self._error(HTTPStatus.CONFLICT, "a pull or a push is already running")
+            try:
+                if apply:
+                    done = viewer.push_apply(plan.preview)
+                    return self._json(HTTPStatus.OK, {"output": done.output, "ok": done.ok, "applied": True})
+                seen = revision(target)
+                plan = viewer.push_preview(target.slug)
+            except (ConfigError, JiraError, StreamError, GanValidationError) as exc:
+                return self._error(HTTPStatus.BAD_GATEWAY, str(exc))
+            finally:
+                viewer.busy.release()
+            if plan.issues:
+                viewer.previews[index] = (seen, viewer.now(), plan)
+            self._json(HTTPStatus.OK, {"output": plan.output, "issues": plan.issues, "points": plan.points})
 
     return Handler
 
@@ -329,5 +389,6 @@ def _tab(index: int, target: Target) -> dict[str, object]:
         "version": target.version,
         "file": str(target.path),
         "can_pull": target.slug is not None,
+        "can_push": target.slug is not None and target.editable,
         "editable": target.editable,
     }

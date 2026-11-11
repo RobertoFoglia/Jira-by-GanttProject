@@ -7,7 +7,14 @@
 3. Tasks and issues are matched only by "Jira ID"; names, labels and informational columns follow Jira.
 4. Dates follow Jira only for the facts: issues started, ready, released or discarded. To-do issues keep the dates of
    the `.gan`, and Jira divergences go into the report.
-5. New issues of the perimeter are added under their story or epic; issues gone from it stay, marked.
+5. The tree follows Jira: an issue moved on Jira to another epic or story moves there in the Gantt, keeping its id,
+   dates, notes, dependencies and allocations. An issue moved by hand in the Gantt (its parent differs from the one
+   the application wrote, `.plan.json`) stays where it is: the push writes it to Jira.
+6. New issues of the perimeter are added under their story or epic; issues gone from it are deleted from the new
+   version, with everything below them (the older versions keep them).
+7. Every issue of the previous version must come back from Jira or have a reason (moved, out of the perimeter,
+   deleted): one still under an issue whose children were read, but not returned, means an incomplete read, and the
+   pull stops without writing anything.
 """
 
 import re
@@ -25,7 +32,6 @@ from jira_gantt.gan.builder import RESOURCES_FIELD, GanDocument, add_view_column
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
     FLAG_NOTE_TITLE,
-    GONE_FROM_JIRA,
     NO_LONGER_IN_JIRA,
     PALETTE,
     REMOVED_FROM_PERIMETER,
@@ -36,11 +42,11 @@ from jira_gantt.gan.colors import (
 from jira_gantt.gan.reader import GanFile, GanTask, parse_tree, read_gan
 from jira_gantt.gan.render import TaskRenderer, add_dependency, set_custom, set_notes
 from jira_gantt.jira.client import JiraClient
-from jira_gantt.models.jira import STARTED_PHASES, JiraIssue
+from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.stream import StreamDefinition
 from jira_gantt.models.version import Origin
-from jira_gantt.services.fetch import JQL_BY_KEY, FetchResult, fetch_stream_issues
+from jira_gantt.services.fetch import FetchResult, fetch_stream_issues, lookup_issues
 from jira_gantt.services.plan import NO_EPIC_GROUP, Plan, PlanTask, build_plan
 from jira_gantt.services.report import render_template
 from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, write_new
@@ -50,6 +56,23 @@ from jira_gantt.workdays import WorkCalendar
 BEFORE_PULL = "Before pull {day} {time}"
 _UNTIMED_BEFORE_PULL = re.compile(r"^Before pull (?P<day>\d{4}-\d{2}-\d{2})(?: \((?P<n>\d+)\))?$")
 _VERSION_LINE = re.compile(r"^Version: .*$", re.MULTILINE)
+
+
+class IncompleteReadError(StreamError):
+    def __init__(self, missing: list[str]) -> None:
+        self.missing = missing
+        super().__init__(
+            "Jira did not return issues of the previous version that are still under an issue of the stream: "
+            f"{', '.join(missing)}. The read may be incomplete (network, permissions): nothing written, try again"
+        )
+
+
+@dataclass
+class Outside:
+    """The issues of the previous version or of the `.gan` that the fetch did not return."""
+
+    rekeyed: dict[str, str] = field(default_factory=dict)  # old key → new key (moved to another project)
+    reasons: dict[str, str] = field(default_factory=dict)  # key → why it left the stream
 
 
 class UnexportedChangesError(StreamError):
@@ -80,7 +103,9 @@ class PullSummary:
     status_changes: list[tuple[str, str, str]] = field(default_factory=list)
     assignee_changes: list[tuple[str, str, str]] = field(default_factory=list)
     resources_added: list[str] = field(default_factory=list)
-    gone: list[tuple[str, str]] = field(default_factory=list)
+    removed: list[tuple[str, str, str]] = field(default_factory=list)  # key, name, reason
+    restructured: list[tuple[str, str, str]] = field(default_factory=list)  # key, parent before, parent now
+    kept_moves: list[tuple[str, str, str, bool]] = field(default_factory=list)  # key, Gantt, Jira, moved on Jira too
     rekeyed: list[tuple[str, str]] = field(default_factory=list)
     divergences: list[tuple[str, str]] = field(default_factory=list)
     kept_changes: list[str] = field(default_factory=list)
@@ -113,6 +138,7 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
 
     today = now.date()
     fetched = fetch_stream_issues(client, definition.perimeter, definition.workflow)
+    outside = _outside(client, fetched, definition, [*_snapshot_keys(latest), *gan.by_key()])
     calendar = WorkCalendar()
     start = max(definition.start_date or today, today)
     plan = build_plan(fetched.issues, start, calendar, settings.hours_per_day)
@@ -129,9 +155,16 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
         kept_changes=[change.describe() for change in unexported],
         warnings=list(fetched.warnings),
     )
-    updated = _Updater(gan.copy(), definition, fetched, plan, calendar, today, settings.jira_base_url, summary)
-    updated.apply(client, {(c.key, c.field) for c in unexported}, version.number, now, _pull_times(store, slug))
     previous = latest.read_record()
+    updated = _Updater(gan.copy(), definition, fetched, plan, calendar, today, settings.jira_base_url, summary)
+    updated.apply(
+        outside,
+        {(c.key, c.field) for c in unexported},
+        previous.parents if previous else None,
+        version.number,
+        now,
+        _pull_times(store, slug),
+    )
     columns_added = list(previous.columns_added) if previous else []
     if RESOURCES_FIELD[0] not in columns_added:  # once per stream: hidden by hand later, it stays hidden
         if add_view_column(updated.gan.project, *RESOURCES_FIELD):
@@ -167,6 +200,7 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
             now=now,
             source=latest.number,
             columns_added=columns_added,
+            jira_parents=updated.jira_parents,
         ),
     )
     warning = store.publish_latest(slug, version)
@@ -195,6 +229,7 @@ class _Updater:
         self.today = today
         self.summary = summary
         self.column_ids = _ensure_columns(gan)
+        self.jira_parents: dict[str, str | None] = {}  # moved by hand and kept: their parent on Jira
         self.renderer = TaskRenderer(
             column_ids=self.column_ids,
             issues=fetched.issues,
@@ -206,8 +241,9 @@ class _Updater:
 
     def apply(
         self,
-        client: JiraClient,
+        outside: Outside,
         kept: set[tuple[str, str]],
+        written_parents: dict[str, str | None] | None,
         version: int,
         now: datetime,
         pull_times: dict[str, list[str]],
@@ -215,15 +251,14 @@ class _Updater:
         _retime_baselines(self.gan, pull_times)
         at = now.astimezone(ROME)
         self.summary.baseline = _add_baseline(self.gan, BEFORE_PULL.format(day=f"{at:%Y-%m-%d}", time=f"{at:%H:%M}"))
-        tasks_by_key = self.gan.by_key()
-        self._rekey(client, tasks_by_key)
+        self._rekey(outside.rekeyed)
         tasks_by_key = self.gan.by_key()
         for key, task in tasks_by_key.items():
             if key in self.issues:
                 self._update(task, self.issues[key], self.planned[key], kept)
-            else:
-                self._mark_gone(client, task, key)
         self._add_new(set(tasks_by_key))
+        self._restructure(written_parents)
+        self._remove_gone(outside.reasons)
         self._resources()
         self._assignees(kept, set(tasks_by_key))
         _drop_dangling_allocations(self.gan)
@@ -237,14 +272,12 @@ class _Updater:
 
     # -- existing tasks --------------------------------------------------------------------------------
 
-    def _rekey(self, client: JiraClient, tasks_by_key: dict[str, GanTask]) -> None:
+    def _rekey(self, rekeyed: dict[str, str]) -> None:
         """An issue moved to another project changes key: Jira still answers to the old one."""
-        for old_key in [key for key in tasks_by_key if key not in self.issues]:
-            found = client.search(JQL_BY_KEY.format(keys=old_key), ["status"], lenient=True)
-            new_key = str(found[0]["key"]) if found else old_key
-            if new_key != old_key:
-                set_custom(tasks_by_key[old_key].element, self.column_ids[columns.KEY], new_key)
-                self.summary.rekeyed.append((old_key, new_key))
+        for old_key, task in self.gan.by_key().items():
+            if old_key in rekeyed:
+                set_custom(task.element, self.column_ids[columns.KEY], rekeyed[old_key])
+                self.summary.rekeyed.append((old_key, rekeyed[old_key]))
 
     def _update(self, task: GanTask, issue: JiraIssue, planned: PlanTask, kept: set[tuple[str, str]]) -> None:
         element = task.element
@@ -306,15 +339,69 @@ class _Updater:
                 (issue.key, f"Jira due date {issue.due_date.isoformat()}, Gantt end {last_day.isoformat()}")
             )
 
-    def _mark_gone(self, client: JiraClient, task: GanTask, key: str) -> None:
-        status = self.gan.value(task, columns.STATUS)
-        if status.lower().startswith(GONE_FROM_JIRA):
-            return
-        exists = bool(client.search(JQL_BY_KEY.format(keys=key), ["status"], lenient=True))
-        label = REMOVED_FROM_PERIMETER if exists else NO_LONGER_IN_JIRA
-        marked = f"{label} ({self.today.isoformat()})"
-        set_custom(task.element, self.column_ids[columns.STATUS], marked)
-        self.summary.gone.append((key, marked))
+    # -- the tree ------------------------------------------------------------------------------------
+
+    def _restructure(self, written: dict[str, str | None] | None) -> None:
+        """Every issue under its Jira parent, unless moved by hand in the Gantt (then the push writes it to Jira).
+
+        Moved by hand = its parent in the Gantt differs from the one the application wrote in the previous version;
+        records older than that have no parents: Jira decides.
+        """
+        parents = {child.key: parent for parent in self.plan.walk() for child in parent.children if child.key}
+        self.gan = parse_tree(self.gan.tree)
+        tasks_element = self.gan.project.find("tasks")
+        assert tasks_element is not None  # noqa: S101 - checked by the reader
+        elements = {key: task.element for key, task in self.gan.by_key().items()}
+        for key, element in list(elements.items()):
+            if key not in self.issues:
+                continue
+            above = self._keyed_parent(element)
+            planned_parent = parents.get(key)
+            jira = planned_parent.key if planned_parent else None
+            if above == jira:
+                continue
+            leaving = above is not None and above not in self.issues  # its parent leaves the stream
+            if written is not None and key in written and written[key] != above and not leaving:
+                self.summary.kept_moves.append((key, above or "-", jira or "-", jira != written[key]))
+                self.jira_parents[key] = jira
+                continue
+            target = self._target(planned_parent, elements, tasks_element)
+            target.append(element)
+            now_under = jira or (planned_parent.name if planned_parent else "-")
+            self.summary.restructured.append((key, above or "-", now_under))
+        self.gan = parse_tree(self.gan.tree)
+
+    def _keyed_parent(self, element: etree._Element) -> str | None:
+        key_column = self.column_ids[columns.KEY]
+        for ancestor in element.iterancestors("task"):
+            for prop in ancestor.findall("customproperty"):
+                if prop.get("taskproperty-id") == key_column and prop.get("value"):
+                    return prop.get("value")
+        return None
+
+    def _remove_gone(self, reasons: dict[str, str]) -> None:
+        """Issues no longer in the stream leave the new version, with everything below them."""
+        self.gan = parse_tree(self.gan.tree)
+        gone = {key: task for key, task in self.gan.by_key().items() if key not in self.issues}
+        gone_elements = {id(task.element) for task in gone.values()}
+        removed_ids: set[str] = set()
+        for task in gone.values():
+            element = task.element
+            if any(id(ancestor) in gone_elements for ancestor in element.iterancestors("task")):
+                continue  # removed with its ancestor
+            removed_ids.update(t.get("id", "") for t in element.iter("task"))
+            for inner in task.walk():
+                inner_key = self.gan.key_of(inner)
+                if inner_key and all(r[0] != inner_key for r in self.summary.removed):
+                    reason = reasons.get(inner_key, REMOVED_FROM_PERIMETER)
+                    self.summary.removed.append((inner_key, inner.name, reason))
+            parent = element.getparent()
+            if parent is not None:
+                parent.remove(element)
+        for depend in list(self.gan.project.iter("depend")):
+            if depend.get("id") in removed_ids and (holder := depend.getparent()) is not None:
+                holder.remove(depend)
+        self.gan = parse_tree(self.gan.tree)
 
     # -- new issues ------------------------------------------------------------------------------------
 
@@ -432,6 +519,39 @@ class _Updater:
                 self.summary.red.append((status.value, key, issue.summary))
             if reasons := risk_reasons(proxy, self.today, self.calendar):
                 self.summary.at_risk.append((key, issue.summary, reasons))
+
+
+def _snapshot_keys(version: VersionFiles) -> list[str]:
+    if not version.snapshot.exists():
+        return []
+    return [issue.key for issue in JiraSnapshot.model_validate_json(version.snapshot.read_bytes()).issues]
+
+
+def _outside(client: JiraClient, fetched: FetchResult, definition: StreamDefinition, known: list[str]) -> Outside:
+    """Where the issues not returned by the fetch went; stops on one that should have been returned."""
+    outside = Outside()
+    missing: list[str] = []
+    excluded = set(definition.perimeter.exclude)
+    absent = [key for key in known if key not in fetched.issues]
+    for key, issue in lookup_issues(client, absent, fetched.field_ids, definition.workflow).items():
+        if issue is None:
+            outside.reasons[key] = NO_LONGER_IN_JIRA
+            continue
+        if issue.key != key and issue.key in fetched.issues:
+            outside.rekeyed[key] = issue.key
+            continue
+        parent = issue.parent_key if issue.kind is IssueKind.SUBTASK else issue.epic_key
+        if key in excluded or issue.key in excluded or (issue.parent_key or "") in excluded:
+            outside.reasons[key] = "excluded from the stream"
+        elif parent in fetched.expanded and parent in fetched.issues:
+            missing.append(f"{key} (under {parent})")
+        elif parent and parent not in fetched.issues:
+            outside.reasons[key] = f"moved under {parent}, outside the stream"
+        else:
+            outside.reasons[key] = REMOVED_FROM_PERIMETER
+    if missing:
+        raise IncompleteReadError(missing)
+    return outside
 
 
 def _drop_dangling_allocations(gan: GanFile) -> None:

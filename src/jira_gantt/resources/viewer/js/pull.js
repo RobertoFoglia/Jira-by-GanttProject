@@ -1,62 +1,120 @@
-// The PULL and EDIT buttons: the same pull as the CLI and a GanttProject instance, run by the server.
+// The PULL, PUSH and EDIT buttons: the same pull and push as the CLI, and a GanttProject instance, run by the server.
 
 import { $, esc } from "./util.js";
 import { SHOWN, TOKEN, state } from "./state.js";
 import { loadTabs, loadView } from "./app.js";
 
+// Both answer with what the CLI prints: it is shown as it is, in the outcome panel, with a button to copy it.
+
+/** Reads Jira and adds a new version of the stream; changes not yet pushed stop it, the merge is offered. */
 export async function pull(merge) {
-  const index = state.active, outcome = $("outcome");
-  const button = $("pull");
-  if (button) { button.disabled = true; button.innerHTML = '<span class="spinner" aria-hidden="true"></span> Pulling…'; }
-  outcome.className = "outcome show";
-  outcome.innerHTML = '<span class="meta">Reading Jira and building the new version…</span>';
+  const index = state.active;
+  busy("pull", "Pulling…");
+  showOutcome('<span class="meta"><span class="spinner" aria-hidden="true"></span> Reading Jira and building the new version…</span>');
   try {
-    const response = await fetch(`/api/gantts/${index}/pull`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Viewer-Token": TOKEN },
-      body: JSON.stringify({ merge }),
-    });
-    const data = await response.json();
-    if (response.ok) showPulled(data);
+    const { response, data } = await post(`/api/gantts/${index}/pull`, { merge });
+    if (response.ok) showOutput("Pull done", "ok", data.output, "Reopen the file in GanttProject (Project → Open) to plan on the new version.");
     else if (data.can_merge) showUnpushed(data);
-    else outcome.innerHTML = closeButton() + `<h2 class="bad">Pull not done</h2>${esc(data.error)}`;
+    else showError("Pull not done", data.error);
   } catch (error) {
-    outcome.innerHTML = closeButton() + `<h2 class="bad">Pull not done</h2>${esc(error.message)}`;
+    showError("Pull not done", error.message);
   }
-  bindClose();
   await loadTabs();
   await loadView(index);
 }
 
+/** The push in two steps: the preview (nothing written), then, confirmed, the writing of that same preview. */
+export async function pushPreview() {
+  const index = state.active;
+  busy("push", "Preview…");
+  showOutcome('<span class="meta"><span class="spinner" aria-hidden="true"></span> Reading Jira for the preview of the push: nothing is written…</span>');
+  try {
+    const { response, data } = await post(`/api/gantts/${index}/push`, { apply: false });
+    if (!response.ok) showError("Push preview not done", data.error);
+    else if (!data.issues) showOutput("Push preview: nothing to write", "ok", data.output);
+    else {
+      const attention = data.points ? `<div class="warn"><strong>${data.points} points of attention</strong> listed below: check them before writing.</div>` : "";
+      showOutput(`Push preview: ${data.issues} issues to write`, data.points ? "warn" : "ok", data.output,
+        "Nothing written yet: check the preview below.", attention + `<div class="actions"><button class="btn danger" id="applyPush">Write ${data.issues} issues to Jira…</button></div>`);
+      $("applyPush").onclick = () => applyPush(index, data);
+    }
+  } catch (error) {
+    showError("Push preview not done", error.message);
+  }
+  idle();
+}
+
+async function applyPush(index, preview) {
+  const question = `Write ${preview.issues} issues to Jira?`;
+  if (!confirm(preview.points ? `${preview.points} points of attention listed in the preview. Push anyway? ${question}` : question)) return;
+  busy("push", "Pushing…");
+  showOutcome('<span class="meta"><span class="spinner" aria-hidden="true"></span> Writing to Jira…</span>');
+  try {
+    const { response, data } = await post(`/api/gantts/${index}/push`, { apply: true });
+    if (!response.ok) showError("Push not done", data.error);
+    else showOutput(data.ok ? "Push done" : "Push done with errors", data.ok ? "ok" : "bad", data.output);
+  } catch (error) {
+    showError("Push not done", error.message);
+  }
+  idle();
+}
+
+async function post(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Viewer-Token": TOKEN },
+    body: JSON.stringify(body),
+  });
+  return { response, data: await response.json() };
+}
+
+/** While a pull or a push runs, both buttons wait: the server runs one at a time. */
+function busy(id, label) {
+  for (const other of ["pull", "push"]) { const b = $(other); if (b) b.disabled = true; }
+  const button = $(id);
+  if (button) button.innerHTML = `<span class="spinner" aria-hidden="true"></span> ${label}`;
+}
+function idle() {
+  const pullButton = $("pull"), pushButton = $("push");
+  if (pullButton) { pullButton.disabled = false; pullButton.textContent = "PULL"; }
+  if (pushButton) { pushButton.disabled = false; pushButton.textContent = "PUSH"; }
+}
+
 const closeButton = () => '<button class="btn close" id="closeOutcome" aria-label="Close">✕</button>';
-function bindClose() { const b = $("closeOutcome"); if (b) b.onclick = () => { $("outcome").className = "outcome"; }; }
+
+function showOutcome(html) {
+  const outcome = $("outcome");
+  outcome.className = "outcome show";
+  outcome.innerHTML = html;
+  const close = $("closeOutcome");
+  if (close) close.onclick = () => { outcome.className = "outcome"; };
+}
+
+/** The output of a command, as the terminal shows it. */
+function showOutput(title, tone, output, note = "", extra = "") {
+  showOutcome(closeButton() +
+    `<div class="outcome-head"><h2 class="${tone}">${esc(title)}</h2><button class="btn small" id="copyOutput">Copy</button></div>` +
+    (note ? `<div class="meta">${esc(note)}</div>` : "") + extra +  // the decision first, the output below it
+    `<pre class="console" tabindex="0" aria-label="Output of the command">${esc(output.trimEnd())}</pre>`);
+  $("copyOutput").onclick = async () => {
+    try { await navigator.clipboard.writeText(output); $("copyOutput").textContent = "Copied"; } catch { $("copyOutput").textContent = "Copy failed"; }
+  };
+}
 
 function list(rows, format) {
   if (!rows.length) return "";
   const shown = rows.slice(0, SHOWN).map((row) => `<li>${format(row)}</li>`).join("");
-  return `<ul>${shown}${rows.length > SHOWN ? `<li>… and ${rows.length - SHOWN} more, listed in the report</li>` : ""}</ul>`;
-}
-
-function showPulled(data) {
-  const s = data.summary;
-  let html = closeButton() + `<h2 class="ok">${esc(s.version)} built on ${esc(s.previous)}</h2>` +
-    `<div>New: <strong>${s.added.length}</strong> · dates moved: <strong>${s.moved.length}</strong> · status changes: <strong>${s.status_changes.length}</strong> · renamed: <strong>${s.renamed.length}</strong> · gone: <strong>${s.gone.length}</strong> · Jira values not applied: <strong>${s.divergences.length}</strong> · baseline “${esc(s.baseline)}”</div>`;
-  if (s.kept_changes.length) html += `<div class="warn">Kept in the .gan, not yet pushed: ${s.kept_changes.length}</div>`;
-  if (s.red.length) html += `<div class="bad" style="margin-top:8px"><strong>To check: blocked or late (${s.red.length})</strong></div>` + list(s.red, ([status, key, name]) => `<strong>${esc(status)}</strong> ${esc(key)} — ${esc(name)}`);
-  if (s.at_risk.length) html += `<div class="warn" style="margin-top:8px"><strong>At risk (${s.at_risk.length})</strong></div>` + list(s.at_risk, ([key, name, reasons]) => `${esc(key)} — ${esc(name)}: <span class="warn">${esc(reasons.join("; "))}</span>`);
-  if (!s.red.length && !s.at_risk.length) html += '<div class="ok" style="margin-top:6px">No issue blocked, late or at risk.</div>';
-  if (data.warning) html += `<div class="warn">${esc(data.warning)}</div>`;
-  html += `<div style="margin-top:8px"><strong>Check the report:</strong> <code>${esc(data.report)}</code></div>` +
-    '<div class="meta">Reopen the file in GanttProject (Project → Open) to plan on the new version.</div>';
-  $("outcome").innerHTML = html;
+  return `<ul>${shown}${rows.length > SHOWN ? `<li>… and ${rows.length - SHOWN} more</li>` : ""}</ul>`;
 }
 
 function showUnpushed(data) {
-  $("outcome").innerHTML = closeButton() + '<h2 class="warn">The latest .gan has planning changes not yet pushed to Jira</h2>' +
+  const canPush = state.tabs[state.active]?.can_push;
+  showOutcome(closeButton() + '<h2 class="warn">The latest .gan has planning changes not yet pushed to Jira</h2>' +
     list(data.changes, (change) => esc(change)) +
-    '<div>Push them first from the terminal (<code>jira-gantt push</code>), or pull keeping them in the new version.</div>' +
-    '<div style="margin-top:8px"><button class="btn" id="merge">Pull keeping my changes (merge)</button></div>';
+    "<div>Push them first, or pull keeping them in the new version.</div>" +
+    `<div class="actions">${canPush ? '<button class="btn" id="pushFirst">Push them first (preview)</button>' : ""}<button class="btn" id="merge">Pull keeping my changes (merge)</button></div>`);
   $("merge").onclick = () => { if (confirm("Pull from Jira and keep the changes not yet pushed in the new version?")) pull(true); };
+  $("pushFirst")?.addEventListener("click", () => pushPreview());
 }
 
 /** Opens the file of the tab in a new GanttProject instance; asks before opening a second one on the same file. */
@@ -88,8 +146,5 @@ export async function editInGanttProject(again) {
 }
 
 function showError(title, message) {
-  const outcome = $("outcome");
-  outcome.className = "outcome show";
-  outcome.innerHTML = closeButton() + `<h2 class="bad">${esc(title)}</h2>${esc(message)}`;
-  bindClose();
+  showOutcome(closeButton() + `<h2 class="bad">${esc(title)}</h2>${esc(message)}`);
 }

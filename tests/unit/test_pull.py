@@ -97,8 +97,9 @@ def test_pull_adds_a_version_and_follows_jira(
     assert fd5.getparent() is task(gan, "FD-1")
     assert int(fd5.get("id", "0")) >= 6
     assert "Anna Verdi" in [r.get("name") for r in gan.project.iter("resource")]
-    # gone from Jira: kept and marked
-    assert ("FD-4", "no longer in Jira (2026-10-29)") in result.summary.gone
+    # gone from Jira: deleted from the new version, kept in the previous one
+    assert ("FD-4", "Notifications & alerts <email>", "no longer in Jira") in result.summary.removed
+    assert "FD-4" not in gan.by_key() and "FD-4" in read_gan(v001.gan).by_key()
     # the dates before the pull, as a baseline
     assert "Before pull 2026-10-29 09:00" in gan.baselines()
     assert "Stream created" in gan.baselines()

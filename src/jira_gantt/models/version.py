@@ -34,6 +34,10 @@ class VersionRecord(BaseModel):
         default_factory=list,
         description="Columns the application added once to the task table (e.g. tpd13, Resources): never again.",
     )
+    parents: dict[str, str | None] | None = Field(
+        default=None,
+        description="Nearest ancestor linked to Jira of every issue, as written; None in records older than it.",
+    )
 
 
 class PushRecord(BaseModel):

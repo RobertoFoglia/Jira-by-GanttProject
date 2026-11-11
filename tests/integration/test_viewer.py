@@ -62,8 +62,8 @@ def test_only_local_pages_may_call(viewer: Viewer) -> None:
 def test_pull_from_the_browser(viewer: Viewer, store: StreamStore) -> None:
     status, answer = call(viewer, "/api/gantts/0/pull", data={}, **{"X-Viewer-Token": viewer.token})
     assert status == 200, answer
-    assert answer["summary"]["version"] == "v002"
-    assert answer["report"].endswith("digital-signature-latest.diff.md")
+    assert "v002 built on v001" in answer["output"]  # what the CLI prints
+    assert "Check the report:" in answer["output"] and "digital-signature-latest.diff.md" in answer["output"]
     assert store.latest_link("digital-signature").resolve() == store.latest("digital-signature").gan.resolve()
     assert call(viewer, "/api/gantts")[1][0]["version"] == "v002"
     assert call(viewer, "/api/gantts/1/pull", data={}, **{"X-Viewer-Token": viewer.token})[0] == 400  # a file
@@ -74,7 +74,29 @@ def test_unpushed_changes_stop_the_pull_until_merge(viewer: Viewer, store: Strea
     status, answer = call(viewer, "/api/gantts/0/pull", data={}, **{"X-Viewer-Token": viewer.token})
     assert status == 409 and answer["can_merge"] and any("FD-3" in change for change in answer["changes"])
     status, answer = call(viewer, "/api/gantts/0/pull", data={"merge": True}, **{"X-Viewer-Token": viewer.token})
-    assert status == 200 and answer["summary"]["kept_changes"]
+    assert status == 200 and "v002 built on v001" in answer["output"]
+
+
+def test_push_from_the_browser_in_two_steps(viewer: Viewer, store: StreamStore) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    assert call(viewer, "/api/gantts/0/push", data={})[0] == 403  # no token
+    assert call(viewer, "/api/gantts/0/push", data={"apply": True}, **token)[0] == 409  # no preview yet
+    status, preview = call(viewer, "/api/gantts/0/push", data={}, **token)
+    assert status == 200 and preview["issues"] > 0 and "Push of v001 to Jira" in preview["output"]
+    assert not list(store.history("digital-signature").glob("push-*"))  # the preview writes nothing
+    status, done = call(viewer, "/api/gantts/0/push", data={"apply": True}, **token)
+    assert status == 200 and done["ok"] and "Check the push log:" in done["output"]
+    assert list(store.history("digital-signature").glob("push-*.md"))
+    assert call(viewer, "/api/gantts/0/push", data={"apply": True}, **token)[0] == 409  # a preview is applied once
+    assert call(viewer, "/api/gantts/1/push", data={}, **token)[0] == 400  # a file, not a stream
+
+
+def test_a_preview_is_not_applied_after_a_save(viewer: Viewer, store: StreamStore) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    assert call(viewer, "/api/gantts/0/push", data={}, **token)[0] == 200
+    edit_by_hand(store.latest("digital-signature").gan, "FD-3", duration="7")  # saved in GanttProject meanwhile
+    status, answer = call(viewer, "/api/gantts/0/push", data={"apply": True}, **token)
+    assert status == 409 and "changed after the preview" in answer["error"]
 
 
 def test_a_save_is_announced_at_once(viewer: Viewer, store: StreamStore) -> None:

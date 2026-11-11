@@ -6,6 +6,14 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **The tree follows Jira**: at every pull an issue moved on Jira to another epic or story moves in the Gantt as the
+  same task (id, dates, notes, dependencies, allocations); issues gone from the stream are deleted from the new
+  version with everything below them (the previous versions keep them); an issue of the previous version missing
+  from an incomplete read stops the pull. A story moved by hand in GanttProject stays there and the push writes its
+  Epic Link; a sub-task moved by hand is listed to be moved on Jira by hand.
+- **Viewer**: PUSH button (preview, then writing after a confirmation), the output of pull and push shown in the
+  page as in the terminal, and the **In progress** button hiding the closed issues.
+
 - **People as resources**: creation and pull add as GanttProject resources everyone assignable in the Jira
   projects of the stream (active users, display name and username only); resources are never removed.
 - **Assignee**: the resource allocated in GanttProject is pushed as the Jira assignee (resolved among the users

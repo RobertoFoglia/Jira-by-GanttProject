@@ -13,6 +13,8 @@ Each column has a kind (text, int, double, date, percent): the page sorts and fi
 Resources are those of the file, with their allocations and their load per working day, like the Resources chart of
 GanttProject: the `load` (%) of each allocation, summed over the tasks that carry work (summaries would count twice,
 milestones last no time). Weekends and holidays carry no load.
+
+Every task carries the workflow phase of its status (from the stream workflow), so the page can hide closed issues.
 """
 
 from datetime import date, timedelta
@@ -26,6 +28,7 @@ from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.models.snapshot import JiraSnapshot
+from jira_gantt.models.workflow import Workflow
 from jira_gantt.services.targets import Target
 from jira_gantt.workdays import WorkCalendar
 
@@ -59,6 +62,7 @@ class ViewTask(BaseModel):
     complete: int
     color: str
     status: str
+    phase: str  # the workflow phase of the status ("ready", "released"…), "" for tasks without a known status
     assignee: str
     note: str
     values: dict[str, str]  # column id → text shown
@@ -129,7 +133,7 @@ def revision(target: Target) -> str:
     return f"{resolved.name}:{stat.st_mtime_ns}:{stat.st_size}"
 
 
-def gantt_view(target: Target, today: date) -> GanttView:
+def gantt_view(target: Target, today: date, workflow: Workflow | None = None) -> GanttView:
     resolved = target.path.resolve(strict=True)
     current = revision(target)
     gan = read_gan(resolved)
@@ -138,7 +142,9 @@ def gantt_view(target: Target, today: date) -> GanttView:
     predecessors = _predecessors(gan)
     outline = _outline(gan.roots, "")
     tasks = [
-        _task(gan, task, level, calendar, table, predecessors.get(task.id, []), outline[task.id])
+        _task(
+            gan, task, level, calendar, table, predecessors.get(task.id, []), outline[task.id], workflow or Workflow()
+        )
         for task, level in _walk(gan.roots, 0)
     ]
     by_id = {task.id: task for task in gan.tasks()}
@@ -256,6 +262,7 @@ def _task(
     table: list[ViewColumn],
     predecessors: list[int],
     outline: str,
+    workflow: Workflow,
 ) -> ViewTask:
     milestone = task.element.get("meeting") == "true"
     start, end = _span(task.start, 0 if milestone else task.duration, calendar)
@@ -297,6 +304,7 @@ def _task(
         complete=task.complete,
         color=task.color,
         status=gan.value(task, columns.STATUS),
+        phase=str(workflow.mapped_phase(gan.value(task, columns.STATUS)) or ""),
         assignee=assignee_of(gan, task) or gan.value(task, columns.ASSIGNEE),
         note=note_text,
         values=values,

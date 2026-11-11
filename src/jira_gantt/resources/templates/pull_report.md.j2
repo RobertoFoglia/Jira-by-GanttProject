@@ -109,14 +109,34 @@ None.
 - {{ change }}
 {% endfor %}
 {% endif %}
-{% if s.gone %}
+{% if s.restructured %}
 
-## No longer in the stream ({{ s.gone | length }})
+## Moved in the tree, as on Jira ({{ s.restructured | length }})
 
-They stay in the Gantt, marked in the Status column.
+Same task, same dates, notes, dependencies and allocations: only its parent changed.
 
-{% for key, status in s.gone %}
-- {{ key }}: {{ status }}
+{% for key, before, after in s.restructured %}
+- {{ key }}: under {{ before }} ⇒ under {{ after }}
+{% endfor %}
+{% endif %}
+{% if s.kept_moves %}
+
+## Moved by hand in the Gantt, kept ({{ s.kept_moves | length }})
+
+The `.gan` wins: `jira-gantt push` writes the epic to Jira (sub-tasks must be moved by hand on Jira).
+
+{% for key, gantt, jira, both in s.kept_moves %}
+- {{ key }}: under {{ gantt }} in the Gantt, under {{ jira }} on Jira{% if both %} (moved on Jira too: the push overwrites it){% endif %}
+{% endfor %}
+{% endif %}
+{% if s.removed %}
+
+## Removed from the Gantt ({{ s.removed | length }})
+
+No longer in the stream: deleted from this version with everything below them (the previous versions keep them).
+
+{% for key, name, reason in s.removed %}
+- {{ key }} — {{ name }}: {{ reason }}
 {% endfor %}
 {% endif %}
 {% if s.rekeyed %}

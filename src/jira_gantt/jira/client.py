@@ -3,7 +3,8 @@
 Reads: `GET /myself`, `GET /field`, `GET /status`, `POST /search` (JQL search, optionally with the status history),
 `GET /user/assignable/search` (users assignable to an issue, to resolve a name of the Gantt).
 The only write: `PUT /issue/{key}` with planning fields only (`update_planning`): due date, Target start/end, Start
-Date, the time tracking estimates and the assignee. Any other call or field is rejected here, before it reaches Jira.
+Date, the time tracking estimates, the assignee and the Epic Link (a story moved to another epic in the Gantt). Any
+other call or field is rejected here, before it reaches Jira.
 """
 
 import re
@@ -45,6 +46,7 @@ class PlanningUpdate:
     remaining_hours: int | None = None
     original_hours: int | None = None
     assignee_username: str | None = None
+    epic_key: str | None = None  # "" removes the issue from its epic
 
     def is_empty(self) -> bool:
         return all(value is None for value in vars(self).values())
@@ -57,6 +59,7 @@ class PlanningFields:
     target_start: str | None = None
     target_end: str | None = None
     start_date: str | None = None
+    epic_link: str | None = None
 
 
 class JiraClient:
@@ -156,7 +159,7 @@ class JiraClient:
     # -- the only write ------------------------------------------------------------------------------------
 
     def update_planning(self, key: str, update: PlanningUpdate, ids: PlanningFields) -> None:
-        """Writes due date, Target start/end, Start Date, estimates and assignee of one issue; nothing else."""
+        """Writes due date, Target start/end, Start Date, estimates, assignee and Epic Link of one issue only."""
         fields: dict[str, Any] = {}
         if update.due_date is not None:
             fields["duedate"] = update.due_date.isoformat()
@@ -176,7 +179,12 @@ class JiraClient:
             fields["timetracking"] = tracking
         if update.assignee_username is not None:
             fields["assignee"] = {"name": update.assignee_username}
-        allowed = _WRITABLE_FIELDS | {i for i in (ids.target_start, ids.target_end, ids.start_date) if i}
+        if update.epic_key is not None:
+            if not ids.epic_link:
+                raise JiraRequestError('write not allowed: the "Epic Link" field is not known on this Jira')
+            fields[ids.epic_link] = update.epic_key or None
+        custom = (ids.target_start, ids.target_end, ids.start_date, ids.epic_link)
+        allowed = _WRITABLE_FIELDS | {i for i in custom if i}
         if not fields or not set(fields) <= allowed:
             raise JiraRequestError(f"write not allowed by the project: {sorted(set(fields) - allowed)}")
         self._request("PUT", f"{API}/issue/{key}", json={"fields": fields})

@@ -144,7 +144,33 @@ def test_unpushed_changes_ask_for_the_merge(page: Page, store: StreamStore) -> N
     page.once("dialog", lambda dialog: dialog.accept())
     page.click("#merge")
     expect(page.locator("#outcome")).to_contain_text("built on", timeout=10000)
-    expect(page.locator("#outcome")).to_contain_text("Kept in the .gan, not yet pushed")
+    expect(page.locator("#outcome .console")).to_contain_text("kept in the .gan, not yet pushed: 1")
+
+
+def test_push_from_the_page_previews_then_writes(page: Page, store: StreamStore) -> None:
+    page.click("#push")
+    expect(page.locator("#outcome .console")).to_contain_text("Push of v001 to Jira", timeout=10000)
+    expect(page.locator("#outcome")).to_contain_text("Nothing written yet")
+    assert not list(store.history("digital-signature").glob("push-*"))
+    asked: list[str] = []
+    page.once("dialog", lambda dialog: (asked.append(dialog.message), dialog.accept()))
+    page.click("#applyPush")
+    expect(page.locator("#outcome h2")).to_have_text("Push done", timeout=10000)
+    expect(page.locator("#outcome .console")).to_contain_text("Check the push log:")
+    assert "points of attention" in asked[0]  # FD-4 is late and at risk: always asked
+    assert list(store.history("digital-signature").glob("push-*.md"))
+
+
+def test_in_progress_hides_the_closed_issues(page: Page) -> None:
+    keys = lambda: [key for _, key, _ in table_rows(page)]  # noqa: E731
+    assert "FD-22" in keys()  # Done
+    page.click("#inProgress")
+    expect(page.locator("#inProgress")).to_have_attribute("aria-pressed", "true")
+    assert "FD-22" not in keys() and {"FD-1", "FD-2", "FD-21", "FD-3"} <= set(keys())
+    expect(page.locator("#status")).to_contain_text("shown")
+    page.keyboard.press("i")
+    expect(page.locator("#inProgress")).to_have_attribute("aria-pressed", "false")
+    assert "FD-22" in keys()
 
 
 def table_rows(page: Page) -> list[tuple[int, str, str]]:

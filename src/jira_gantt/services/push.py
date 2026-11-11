@@ -10,6 +10,9 @@
    - the assignee: the resource allocated in GanttProject (Jira display name), when different from Jira's; the name
      is resolved among the users assignable to the issue, and an unknown or ambiguous name is skipped. A task without
      resources never unassigns the issue.
+   - the epic of a story or task moved by hand in the Gantt (its parent differs from the one the application wrote
+     in this version, `.plan.json`) → Epic Link; moved outside every epic, the Epic Link is removed. A sub-task moved
+     by hand is listed to be moved on Jira by hand: the REST API of Jira Data Center cannot change its parent.
    Values changed on Jira since the last pull are marked: the `.gan` wins anyway. Issues still "to estimate" with
    the provisional duration the application gave them are skipped: missing estimates are never invented, they are
    pushed once planned by hand.
@@ -29,7 +32,7 @@ from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
 from jira_gantt.jira.errors import JiraError
 from jira_gantt.jira.mapping import FieldIds, resolve_field_ids, status_category
-from jira_gantt.models.jira import DONE_PHASES, JiraIssue
+from jira_gantt.models.jira import DONE_PHASES, IssueKind, JiraIssue
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.version import PushRecord
 from jira_gantt.services.fetch import BATCH, JQL_BY_KEY
@@ -38,6 +41,8 @@ from jira_gantt.services.status_report import Attention, attention
 from jira_gantt.services.streams import StreamStore, VersionFiles, write_new
 from jira_gantt.services.versions import planning_base, planning_state
 from jira_gantt.workdays import WorkCalendar
+
+EPIC_FIELD = "Epic"
 
 
 @dataclass(frozen=True)
@@ -60,10 +65,17 @@ class PushPreview:
     missing_fields: list[str] = field(default_factory=list)
     attention: Attention = field(default_factory=Attention)
     report: Path | None = None  # the report of the latest version, to check before writing
+    manual_moves: list[tuple[str, str, str]] = field(default_factory=list)  # sub-task, parent on Jira, in the Gantt
 
     @property
     def issues(self) -> list[str]:
         return list(self.updates)
+
+    @property
+    def attention_points(self) -> int:
+        """Blocked, late and at-risk issues, moves to another epic and sub-tasks to move by hand: always confirmed."""
+        moves = sum(1 for change in self.changes if change.field == EPIC_FIELD)
+        return len(self.attention.red) + len(self.attention.at_risk) + len(self.manual_moves) + moves
 
 
 @dataclass(frozen=True)
@@ -81,7 +93,9 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings, today: da
     version = store.latest(slug)
     gan = read_gan(version.gan)
     ids = resolve_field_ids(client.fields())
-    fields = PlanningFields(target_start=ids.target_start, target_end=ids.target_end, start_date=ids.start_date)
+    fields = PlanningFields(
+        target_start=ids.target_start, target_end=ids.target_end, start_date=ids.start_date, epic_link=ids.epic_link
+    )
     report = store.latest_report(slug)
     preview = PushPreview(
         slug,
@@ -104,6 +118,7 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings, today: da
     current = _current(client, list(gan.by_key()), ids)
     users = _UserResolver(client, current, _snapshot_users(version))
     calendar = WorkCalendar()
+    moved = _moved_by_hand(gan, version, snapshot)
     for key, task in gan.by_key().items():
         raw = current.get(key)
         if raw is None:
@@ -114,6 +129,15 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings, today: da
         if phase in DONE_PHASES:
             preview.skipped.append((key, f"{phase.value}: not touched"))
             continue
+        move = moved.get(key)
+        if isinstance(move, _SubtaskMove):
+            jira_parent = str((raw.get("parent") or {}).get("key") or "-")
+            if jira_parent != move.parent:
+                preview.manual_moves.append((key, jira_parent, move.parent))
+            move = None
+        elif isinstance(move, _Unrepresentable):
+            preview.skipped.append((key, f"under {move.parent} in the Gantt: Jira puts a story only under an epic"))
+            move = None
         source = gan.value(task, columns.ESTIMATE_SOURCE)
         planned = base.get(key)
         # without a reference (older versions) the duration cannot be told apart from the provisional one
@@ -123,7 +147,7 @@ def preview_push(slug: str, *, client: JiraClient, settings: Settings, today: da
             preview.skipped.append((key, "to estimate: provisional duration, plan it in the Gantt first"))
         _compare(
             preview, key, task, gan, raw, ids, snapshot.get(key), calendar, settings.hours_per_day,
-            planning=not provisional, users=users,
+            planning=not provisional, users=users, epic=move,
         )  # fmt: skip
     return preview
 
@@ -156,9 +180,45 @@ def apply_push(preview: PushPreview, *, client: JiraClient, settings: Settings, 
     return PushResult(str(log_path), written, failed, str(latest))
 
 
+@dataclass(frozen=True)
+class _SubtaskMove:
+    parent: str  # in the Gantt
+
+
+@dataclass(frozen=True)
+class _Unrepresentable:
+    parent: str  # a story under a story: no Epic Link expresses it
+
+
+def _moved_by_hand(
+    gan: GanFile, version: VersionFiles, issues: dict[str, JiraIssue]
+) -> dict[str, "str | _SubtaskMove | _Unrepresentable"]:
+    """Issues whose parent in the Gantt differs from the one the application wrote: for a story or task the epic it
+    is under now ("" outside every epic). Versions written before parents were recorded have no moves."""
+    record = version.read_record()
+    if record is None or record.parents is None:
+        return {}
+    written = record.parents
+    parents = gan.parent_keys()
+    moves: dict[str, str | _SubtaskMove | _Unrepresentable] = {}
+    for key, parent in parents.items():
+        issue = issues.get(key)
+        if key not in written or written[key] == parent or issue is None or issue.kind is IssueKind.EPIC:
+            continue
+        if issue.kind is IssueKind.SUBTASK:
+            moves[key] = _SubtaskMove(parent or "-")
+            continue
+        above = issues.get(parent) if parent else None
+        if parent and (above is None or above.kind is not IssueKind.EPIC):
+            moves[key] = _Unrepresentable(parent)
+            continue
+        moves[key] = parent or ""
+    return moves
+
+
 def _current(client: JiraClient, keys: list[str], ids: FieldIds) -> dict[str, dict[str, Any]]:
-    wanted = ["status", "assignee", "duedate", "timeestimate", "timeoriginalestimate"]
-    wanted += [i for i in (ids.target_start, ids.target_end, ids.start_date) if i]
+    wanted = ["status", "assignee", "duedate", "timeestimate", "timeoriginalestimate", "parent"]
+    wanted += [i for i in (ids.target_start, ids.target_end, ids.start_date, ids.epic_link) if i]
     found: dict[str, dict[str, Any]] = {}
     for start in range(0, len(keys), BATCH):
         batch = keys[start : start + BATCH]
@@ -195,6 +255,7 @@ def _compare(
     *,
     planning: bool,
     users: "_UserResolver",
+    epic: str | None = None,
 ) -> None:
     segments = [child for child in task.children if gan.value(child, columns.SEGMENT_OF)]
     has_child_issues = len(segments) < len(task.children)
@@ -219,6 +280,15 @@ def _compare(
             changed = read is not None and read.assignee != jira_assignee
             changes.append(PushChange(key, "Assignee", jira_assignee or "-", gan_assignee, changed))
             values["assignee_username"] = username
+    if epic is not None:  # moved by hand to another epic ("" outside every epic)
+        if ids.epic_link is None:
+            preview.skipped.append((key, 'moved to another epic, but the "Epic Link" field is not known on this Jira'))
+        else:
+            jira_epic = str(raw.get(ids.epic_link) or "")
+            if epic != jira_epic:
+                changed = read is not None and (read.epic_key or "") != jira_epic
+                changes.append(PushChange(key, EPIC_FIELD, jira_epic or "-", epic or "(no epic)", changed))
+                values["epic_key"] = epic
     if not planning:
         _record(preview, key, changes, values)
         return
@@ -262,6 +332,7 @@ def _record(preview: PushPreview, key: str, changes: list[PushChange], values: d
         remaining_hours=_hours(values.get("remaining_hours")),
         original_hours=_hours(values.get("original_hours")),
         assignee_username=values.get("assignee_username"),
+        epic_key=values.get("epic_key"),
     )
 
 
@@ -311,6 +382,9 @@ def _log(preview: PushPreview, now: datetime, written: list[str], failed: list[t
     if failed:
         lines += ["", "## Failed", ""]
         lines += [f"- {key}: {error}" for key, error in failed]
+    if preview.manual_moves:
+        lines += ["", "## To move by hand on Jira", ""]
+        lines += [f"- {key}: sub-task of {now} on Jira, of {to} in the Gantt" for key, now, to in preview.manual_moves]
     if preview.skipped:
         lines += ["", "## Not touched", ""]
         lines += [f"- {key}: {reason}" for key, reason in preview.skipped]

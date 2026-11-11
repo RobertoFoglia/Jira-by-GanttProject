@@ -68,6 +68,7 @@ button, select, input { font: inherit; color: inherit; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover { background: var(--accent-hover); }
+.btn.toggle[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); font-weight: 600; }
 .btn:disabled { opacity: .6; cursor: progress; }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
 .seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
@@ -88,9 +89,17 @@ button, select, input { font: inherit; color: inherit; }
 .legend { display: flex; gap: 12px; color: var(--muted); white-space: nowrap; }
 .legend i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }
 
-/* pull outcome */
+/* outcome of pull and push: the output of the command, as in the terminal */
 .outcome { display: none; position: relative; padding: 10px 44px 10px 16px; border-bottom: 1px solid var(--line);
-  background: var(--surface); max-height: 34vh; overflow: auto; }
+  background: var(--surface); max-height: 46vh; overflow: auto; }
+.outcome-head { display: flex; align-items: center; gap: 10px; }
+.outcome .console { margin: 6px 0; padding: 10px 12px; max-height: 32vh; overflow: auto; white-space: pre-wrap;
+  overflow-wrap: anywhere; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--text);
+  background: var(--raised); border: 1px solid var(--line); border-radius: 6px; }
+.outcome .actions { display: flex; gap: 8px; margin-top: 8px; }
+.btn.small { height: 24px; padding: 0 8px; font-size: 12px; }
+.btn.danger { border-color: var(--bad); color: var(--bad); font-weight: 600; }
+.btn.danger:hover { background: color-mix(in srgb, var(--bad) 10%, var(--raised)); }
 .outcome.show { display: block; }
 .outcome h2 { margin: 0 0 4px; font-size: 14px; }
 .outcome ul { margin: 4px 0 8px 18px; padding: 0; }

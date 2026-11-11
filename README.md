@@ -56,17 +56,20 @@ uv run jira-gantt view                            # every stream in the browser,
 ```
 
 `view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
-once under the bars, and the PULL button of a tab runs the pull of that stream. Click a column header to sort
+once under the bars, the PULL button of a tab runs the pull of that stream and PUSH its push (a preview first, then
+the writing after your confirmation); both show the output of the command. **In progress** (or I) hides the closed
+issues. Click a column header to sort
 (Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
 switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
 Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:
 on the latest version the table is saved in the `.gan`, so GanttProject shows the same columns (reopen the file
 there if it is open).
-The push stays in the terminal.
 
 Plan in GanttProject on the latest version: `streams/<slug>/<slug>-latest.gan` (open it with Project → Open). The `.gan` is the source of truth: a pull
 never overrides the planning of to-do issues, and a pull stops if planning changes were not pushed yet (`--merge` to
-keep them).
+keep them). The tree follows Jira: an issue moved to another epic on Jira moves in the Gantt with its dates and notes,
+issues gone from the stream leave the new version; a story you move to another epic in GanttProject stays there and
+`push` writes its Epic Link.
 
 Jira data (issue types, statuses, summaries) can be in any language; the application itself is in English.
 

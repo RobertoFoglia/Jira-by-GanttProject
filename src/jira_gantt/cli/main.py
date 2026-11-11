@@ -1,6 +1,7 @@
 """The `jira-gantt` commands. No logic here: read the arguments, call a service, show the outcome."""
 
-from collections.abc import Iterator
+import io
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
@@ -8,6 +9,7 @@ from typing import Annotated
 
 import typer
 from pydantic import ValidationError
+from rich import box
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
@@ -23,8 +25,8 @@ from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.launch import open_in_ganttproject
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
-from jira_gantt.services.pull import PullResult, pull_stream
-from jira_gantt.services.push import apply_push, preview_push
+from jira_gantt.services.pull import PullResult, PullSummary, pull_stream
+from jira_gantt.services.push import PushPreview, PushResult, apply_push, preview_push
 from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.targets import Target, resolve_targets
@@ -175,7 +177,7 @@ def stream_remove(
     tickets: Annotated[list[str] | None, typer.Option("--ticket", "-t", help="Jira tickets to remove.")] = None,
     jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL queries to remove.")] = None,
 ) -> None:
-    """Removes tickets or JQL queries; their issues stay in the Gantt, marked as removed from the perimeter."""
+    """Removes tickets or JQL queries; their issues leave the Gantt at the next pull."""
     _edit(slug, PerimeterEdit(remove_tickets=_keys(tickets), remove_jqls=jqls or []))
 
 
@@ -219,16 +221,45 @@ def pull(
     settings = _settings()
     with _errors(), open_client(settings) as client:
         result = pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
+    _print_pull(result, console)
+
+
+def _print_pull(result: PullResult, out: Console) -> None:
     s = result.summary
-    console.print(f"Stream [bold]{result.definition.name}[/bold]: {s.version} built on {s.previous}.")
-    console.print(f"  {result.gan.gan}")
-    console.print(
+    out.print(f"Stream [bold]{result.definition.name}[/bold]: {s.version} built on {s.previous}.")
+    out.print(f"  {result.gan.gan}")
+    out.print(
         f"  new: {len(s.added)}, dates moved: {len(s.moved)}, status changes: {len(s.status_changes)}, "
-        f"renamed: {len(s.renamed)}, gone: {len(s.gone)}, Jira values not applied: {len(s.divergences)}"
+        f"renamed: {len(s.renamed)}, moved in the tree: {len(s.restructured)}, removed: {len(s.removed)}, "
+        f"Jira values not applied: {len(s.divergences)}"
     )
-    console.print(f"  baseline: {s.baseline}")
-    _latest(result.latest, result.latest_warning)
-    _attention(s.red, s.at_risk, result.latest_report)
+    out.print(f"  baseline: {s.baseline}")
+    if s.kept_changes:
+        out.print(f"  [yellow]kept in the .gan, not yet pushed: {len(s.kept_changes)}[/yellow] (`jira-gantt push`)")
+    _latest(result.latest, result.latest_warning, out)
+    _tree(s, out)
+    _attention(s.red, s.at_risk, result.latest_report, out)
+
+
+def _tree(s: PullSummary, out: Console) -> None:
+    """What changed in the tree: issues moved as on Jira, moves kept from the Gantt, issues removed."""
+    if s.restructured:
+        out.print(f"\n[bold]Moved in the tree, as on Jira ({len(s.restructured)})[/bold]")
+        for key, before, after in s.restructured[:SHOWN]:
+            out.print(f"  {key}: under {escape(before)} ⇒ under {escape(after)}")
+        _more(len(s.restructured), out)
+    if s.kept_moves:
+        out.print(f"\n[bold yellow]Moved by hand in the Gantt, kept ({len(s.kept_moves)})[/bold yellow]")
+        for key, gantt, jira, both in s.kept_moves[:SHOWN]:
+            note = " [yellow](moved on Jira too)[/yellow]" if both else ""
+            out.print(f"  {key}: under {escape(gantt)} in the Gantt, under {escape(jira)} on Jira{note}")
+        _more(len(s.kept_moves), out)
+        out.print("  `jira-gantt push` writes them to Jira.")
+    if s.removed:
+        out.print(f"\n[bold]Removed from the Gantt ({len(s.removed)})[/bold]")
+        for key, name, reason in s.removed[:SHOWN]:
+            out.print(f"  {key} — {escape(name)}: {escape(reason)}")
+        _more(len(s.removed), out)
 
 
 @app.command("push")
@@ -247,24 +278,13 @@ def push(
     settings = _settings()
     with _errors(), open_client(settings) as client:
         preview = preview_push(slug, client=client, settings=settings, today=clock.now().date())
-        table = Table(title=f"Push of {slug} {preview.version.label} to Jira")
-        for column in ("Issue", "Field", "On Jira", "From the Gantt", "Note"):
-            table.add_column(column)
-        for change in preview.changes:
-            note = "changed on Jira after the last pull" if change.changed_on_jira else ""
-            table.add_row(change.key, change.field, change.jira_value, change.new_value, note)
-        console.print(table)
-        console.print(f"issues to update: {len(preview.issues)}; not touched: {len(preview.skipped)}")
-        if preview.missing_fields:
-            console.print(f"fields missing on this Jira, not written: {', '.join(preview.missing_fields)}")
-        _attention(preview.attention.red, preview.attention.at_risk, preview.report)
+        _print_push_preview(preview, console)
         if not preview.issues:
-            console.print("Nothing to write: Jira already has the planning of the .gan.")
             return
         if not apply:
             console.print("Preview only: nothing written. Run again with --apply to write to Jira.")
             return
-        points = len(preview.attention.red) + len(preview.attention.at_risk)
+        points = preview.attention_points
         question = f"Write {len(preview.issues)} issues to Jira?"
         if points:  # always the user's decision, even with --yes
             question = f"{points} points of attention listed above. Push anyway? {question}"
@@ -272,13 +292,39 @@ def push(
             console.print("Nothing written.")
             raise typer.Exit(1)
         result = apply_push(preview, client=client, settings=settings, now=clock.now())
-    console.print(f"Written: {len(result.written)}; failed: {len(result.failed)}.")
-    for key, error in result.failed:
-        console.print(f"  [red]{key}[/red]: {error}")
-    console.print(f"[bold]Check the push log:[/bold] {result.latest_log}")
-    console.print(f"  kept in the history: {result.log}")
+    _print_push_result(result, console)
     if result.failed:
         raise typer.Exit(1)
+
+
+def _print_push_preview(preview: PushPreview, out: Console) -> None:
+    table = Table(title=f"Push of {preview.version.label} to Jira", box=box.SIMPLE_HEAD)
+    for column in ("Issue", "Field", "On Jira", "From the Gantt", "Note"):
+        table.add_column(column)
+    for change in preview.changes:
+        note = "changed on Jira after the last pull" if change.changed_on_jira else ""
+        table.add_row(change.key, change.field, change.jira_value, change.new_value, note)
+    out.print(table)
+    out.print(f"issues to update: {len(preview.issues)}; not touched: {len(preview.skipped)}")
+    if preview.missing_fields:
+        out.print(f"fields missing on this Jira, not written: {', '.join(preview.missing_fields)}")
+    if preview.manual_moves:
+        out.print(f"\n[bold yellow]To move by hand on Jira ({len(preview.manual_moves)})[/bold yellow]")
+        for key, now, wanted in preview.manual_moves[:SHOWN]:
+            out.print(f"  {key}: sub-task of {now} on Jira, of {wanted} in the Gantt")
+        out.print("  Jira moves sub-tasks only by hand (Move): the push cannot write them.")
+        _more(len(preview.manual_moves), out)
+    _attention(preview.attention.red, preview.attention.at_risk, preview.report, out)
+    if not preview.issues:
+        out.print("Nothing to write: Jira already has the planning of the .gan.")
+
+
+def _print_push_result(result: PushResult, out: Console) -> None:
+    out.print(f"Written: {len(result.written)}; failed: {len(result.failed)}.")
+    for key, error in result.failed:
+        out.print(f"  [red]{key}[/red]: {escape(error)}")
+    out.print(f"[bold]Check the push log:[/bold] {result.latest_log}")
+    out.print(f"  kept in the history: {result.log}")
 
 
 @app.command("status")
@@ -331,33 +377,50 @@ def view(
     port: Annotated[int, typer.Option(help="Local port of the viewer (127.0.0.1 only).")] = 8765,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help="Open the page in the browser.")] = True,
 ) -> None:
-    """Shows the Gantts in the browser, one tab each, refreshed as soon as a file is saved; PULL button per stream."""
+    """Shows the Gantts in the browser, one tab each, refreshed as soon as a file is saved; PULL and PUSH buttons."""
     import webbrowser
 
-    from jira_gantt.viewer.server import Viewer, make_server, serve
+    from jira_gantt.viewer.server import PushPlan, RunOutput, Viewer, make_server, serve
 
     settings = _settings()
     store = StreamStore(settings.streams_dir)
     with _errors():
         found = resolve_targets(store, targets or [])
 
-    def pull_from_browser(slug: str, merge: bool) -> PullResult:
+    def pull_from_browser(slug: str, merge: bool) -> str:
         with open_client(settings) as client:
-            return pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
-
-    def pulled(result: PullResult) -> None:
-        s = result.summary
-        console.print(
-            f"[bold]{result.definition.name}[/bold]: {s.version} built on {s.previous} (pull from the browser)"
-        )
+            result = pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
+        console.print(f"[bold]{result.definition.name}[/bold]: {result.summary.version} (pull from the browser)")
         console.print(f"  [bold]Check the report:[/bold] {result.latest_report}")
+        return _captured(lambda out: _print_pull(result, out))
+
+    def preview_from_browser(slug: str) -> PushPlan:
+        with open_client(settings) as client:
+            preview = preview_push(slug, client=client, settings=settings, today=clock.now().date())
+        output = _captured(lambda out: _print_push_preview(preview, out))
+        return PushPlan(output, len(preview.issues), preview.attention_points, preview)
+
+    def push_from_browser(preview: object) -> RunOutput:
+        assert isinstance(preview, PushPreview)  # noqa: S101 - handed back by the viewer as it was made
+        with open_client(settings) as client:
+            result = apply_push(preview, client=client, settings=settings, now=clock.now())
+        console.print(f"[bold]{preview.slug}[/bold]: push from the browser, written {len(result.written)}")
+        console.print(f"  [bold]Check the push log:[/bold] {result.latest_log}")
+        return RunOutput(_captured(lambda out: _print_push_result(result, out)), ok=not result.failed)
 
     def edit_from_browser(target: Target) -> None:
         open_in_ganttproject([target], settings.ganttproject_app)
         console.print(f"[bold]{target.label}[/bold]: opened in GanttProject from the browser")
 
     viewer = Viewer(
-        found, store, pull=pull_from_browser, today=clock.today, on_pull=pulled, edit=edit_from_browser, now=clock.now
+        found,
+        store,
+        pull=pull_from_browser,
+        today=clock.today,
+        push_preview=preview_from_browser,
+        push_apply=push_from_browser,
+        edit=edit_from_browser,
+        now=clock.now,
     )
     try:
         server = make_server(viewer, port)
@@ -405,35 +468,47 @@ def rollback_version(
     _latest(result.latest, result.latest_warning)
 
 
-def _latest(link: Path, warning: str | None) -> None:
+def _latest(link: Path, warning: str | None, out: Console = console) -> None:
     if warning:
-        console.print(f"  [yellow]warning:[/yellow] {warning}")
+        out.print(f"  [yellow]warning:[/yellow] {warning}")
     else:
-        console.print(f"  open in GanttProject: {link} (reopen it after every pull)")
+        out.print(f"  open in GanttProject: {link} (reopen it after every pull)")
 
 
-def _attention(red: list[tuple[str, str, str]], at_risk: list[tuple[str, str, list[str]]], report: Path | None) -> None:
+def _attention(
+    red: list[tuple[str, str, str]],
+    at_risk: list[tuple[str, str, list[str]]],
+    report: Path | None,
+    out: Console = console,
+) -> None:
     """The issues to check and those at risk, then the report that explains them."""
-    console.print()
+    out.print()
     if red:
-        console.print(f"[bold red]To check: blocked or late ({len(red)})[/bold red]")
+        out.print(f"[bold red]To check: blocked or late ({len(red)})[/bold red]")
         for status, key, name in red[:SHOWN]:
-            console.print(f"  [red]{status}[/red]  {key} — {escape(name)}")
-        _more(len(red))
+            out.print(f"  [red]{status}[/red]  {key} — {escape(name)}")
+        _more(len(red), out)
     if at_risk:
-        console.print(f"[bold yellow]At risk ({len(at_risk)})[/bold yellow]")
+        out.print(f"[bold yellow]At risk ({len(at_risk)})[/bold yellow]")
         for key, name, reasons in at_risk[:SHOWN]:
-            console.print(f"  {key} — {escape(name)}: [yellow]{escape('; '.join(reasons))}[/yellow]")
-        _more(len(at_risk))
+            out.print(f"  {key} — {escape(name)}: [yellow]{escape('; '.join(reasons))}[/yellow]")
+        _more(len(at_risk), out)
     if not red and not at_risk:
-        console.print("[green]No issue blocked, late or at risk.[/green]")
+        out.print("[green]No issue blocked, late or at risk.[/green]")
     if report is not None:
-        console.print(f"[bold]Check the report:[/bold] {report}")
+        out.print(f"[bold]Check the report:[/bold] {report}")
 
 
-def _more(count: int) -> None:
+def _more(count: int, out: Console = console) -> None:
     if count > SHOWN:
-        console.print(f"  … and {count - SHOWN} more, listed in the report")
+        out.print(f"  … and {count - SHOWN} more, listed in the report")
+
+
+def _captured(write: Callable[[Console], None]) -> str:
+    """What a command prints, as plain text: the browser viewer shows the same output as the terminal."""
+    out = Console(record=True, file=io.StringIO(), width=120, soft_wrap=True)
+    write(out)
+    return out.export_text()
 
 
 def _keys(values: list[str] | None) -> list[str]:

@@ -90,8 +90,26 @@ class GanFile:
     def by_key(self) -> dict[str, GanTask]:
         return {key: task for task in self.tasks() if (key := self.key_of(task))}
 
+    def parent_keys(self) -> dict[str, str | None]:
+        """For every task linked to Jira, the nearest ancestor linked to Jira (None at the top or under groups)."""
+        found: dict[str, str | None] = {}
+
+        def visit(task: GanTask, above: str | None) -> None:
+            key = self.key_of(task)
+            if key:
+                found[key] = above
+            for child in task.children:
+                visit(child, key or above)
+
+        for root in self.roots:
+            visit(root, None)
+        return found
+
     def next_id(self) -> int:
-        return max((task.id for task in self.tasks()), default=-1) + 1
+        """Never an id used before: baselines keep the ids of deleted tasks, a new task must not inherit them."""
+        used = [task.id for task in self.tasks()]
+        used += [int(t.get("id", "0")) for t in self.project.iterfind("previous/previous-tasks/previous-task")]
+        return max(used, default=-1) + 1
 
     def baselines(self) -> list[str]:
         return [b.get("name", "") for b in self.project.findall("previous/previous-tasks")]
