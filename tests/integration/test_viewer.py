@@ -116,9 +116,16 @@ def test_edit_opens_the_latest_file_once_per_click(viewer: Viewer, store: Stream
     status, answer = call(viewer, "/api/gantts/0/edit", data={}, **token)
     assert status == 200 and [t.path for t in opened] == [store.latest_link("digital-signature").absolute()]
     status, answer = call(viewer, "/api/gantts/0/edit", data={}, **token)
-    assert status == 409 and answer["can_repeat"] and "already started" in answer["error"]
+    assert status == 409 and answer["can_repeat"] and "already open" in answer["error"]
     assert call(viewer, "/api/gantts/0/edit", data={"again": True}, **token)[0] == 200
     assert len(opened) == 2
+
+
+def test_edit_after_ganttproject_was_closed_asks_nothing(viewer: Viewer, opened: list[Target]) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    assert call(viewer, "/api/gantts/0/edit", data={}, **token)[0] == 200
+    opened.clear()  # GanttProject closed
+    assert call(viewer, "/api/gantts/0/edit", data={}, **token)[0] == 200
 
 
 def test_edit_never_opens_an_older_version(viewer: Viewer, store: StreamStore, opened: list[Target]) -> None:

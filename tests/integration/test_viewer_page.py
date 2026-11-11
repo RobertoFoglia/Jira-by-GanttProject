@@ -296,7 +296,7 @@ def test_edit_in_ganttproject(page: Page, viewer: Viewer, store: StreamStore, op
     page.click("#edit")
     expect(page.locator("#flash")).to_contain_text("Opened in GanttProject")
     assert [t.path for t in opened] == [store.latest_link("digital-signature").absolute()]
-    page.once("dialog", lambda dialog: dialog.accept())  # "already started on this file: open another window?"
+    page.once("dialog", lambda dialog: dialog.accept())  # "already open on this file: open another window?"
     page.click("#edit")
     expect(page.locator("#flash")).to_contain_text("Opened in GanttProject")
     assert len(opened) == 2

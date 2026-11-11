@@ -8,7 +8,8 @@
   (`POST /api/gantts/<i>/push`) the same push, in two steps: the preview (`{"apply": false}`, nothing written), then,
   after the user's confirmation on the page, the writing of that same preview (`{"apply": true}`), refused if the file
   changed in between. Both answer with the output the CLI prints, shown on the page. The EDIT button
-  (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version. Every POST
+  (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version, and asks first
+  only if a running instance already has it open. Every POST
   needs the session token of the page and a local Host/Origin, so another web page cannot trigger it.
 """
 
@@ -65,6 +66,7 @@ PullFunction = Callable[[str, bool], str]  # (slug, merge) → the output of the
 PushPreviewFunction = Callable[[str], PushPlan]  # slug → the preview, nothing written
 PushApplyFunction = Callable[[object], RunOutput]  # a preview → the output of the push
 EditFunction = Callable[[Target], object]  # opens the file in GanttProject
+OpenFilesFunction = Callable[[], set[Path]]  # the files open in GanttProject right now, resolved
 PREVIEW_TTL_S = 15 * 60  # an older preview must be made again before writing
 
 
@@ -81,6 +83,7 @@ class Viewer:
         push_preview: PushPreviewFunction | None = None,
         push_apply: PushApplyFunction | None = None,
         edit: EditFunction | None = None,
+        open_files: OpenFilesFunction = set,
         now: Callable[[], datetime] = datetime.now,
         interval: float = WATCH_INTERVAL_S,
     ) -> None:
@@ -93,7 +96,7 @@ class Viewer:
         self.previews: dict[int, tuple[str, datetime, PushPlan]] = {}  # tab → (revision, when, preview)
         self.edit_function = edit
         self.now = now
-        self.edited: dict[Path, datetime] = {}  # files opened in GanttProject from this page, and when
+        self.open_files = open_files
         self.interval = interval
         self.token = secrets.token_urlsafe(24)
         self.revisions = [revision(target) for target in self.targets]
@@ -274,7 +277,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.CONFLICT, str(exc))
             except (StreamError, GanValidationError) as exc:
                 return self._error(HTTPStatus.BAD_REQUEST, str(exc))
-            opened = target.path.resolve() in viewer.edited
+            opened = target.path.resolve() in viewer.open_files()
             self._json(HTTPStatus.OK, {"file": saved.file, "revision": saved.revision, "open_in_ganttproject": opened})
 
         def _edit(self, index: int, again: bool) -> None:
@@ -283,20 +286,12 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.NOT_IMPLEMENTED, "opening GanttProject is not available here")
             if not target.editable:
                 return self._error(HTTPStatus.BAD_REQUEST, "an older version: older versions are never changed")
-            resolved = target.path.resolve()
-            started = viewer.edited.get(resolved)
-            if started is not None and not again:
-                return self._error(
-                    HTTPStatus.CONFLICT,
-                    f"GanttProject was already started on this file at {started:%H:%M}",
-                    started_at=f"{started:%H:%M}",
-                    can_repeat=True,
-                )
+            if not again and target.path.resolve() in viewer.open_files():  # an instance is running on it now
+                return self._error(HTTPStatus.CONFLICT, "GanttProject is already open on this file", can_repeat=True)
             try:
                 viewer.edit_function(target)
             except StreamError as exc:
                 return self._error(HTTPStatus.BAD_GATEWAY, str(exc))
-            viewer.edited[resolved] = viewer.now()
             self._json(HTTPStatus.OK, {"file": str(target.path)})
 
         def _view(self, index: int) -> None:

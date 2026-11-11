@@ -19,7 +19,7 @@ from tests.unit.test_pull import LATER
 
 @pytest.fixture
 def opened() -> list[Target]:
-    """The files the EDIT button opened in GanttProject (a fake: nothing is started)."""
+    """The files the EDIT button opened in GanttProject (a fake: nothing is started); clear it to close them."""
     return []
 
 
@@ -51,6 +51,7 @@ def viewer(store: StreamStore, client: JiraClient, settings: Settings, opened: l
         push_preview=push_preview,
         push_apply=push_apply,
         edit=opened.append,
+        open_files=lambda: {target.path.resolve() for target in opened},  # the instances still running
         interval=0.02,
     )
     server = make_server(viewer, 0)

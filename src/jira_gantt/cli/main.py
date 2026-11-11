@@ -23,7 +23,7 @@ from jira_gantt.jira.errors import JiraError
 from jira_gantt.jira.token import delete_token, save_token
 from jira_gantt.models.stream import Perimeter
 from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
-from jira_gantt.services.launch import open_in_ganttproject
+from jira_gantt.services.launch import open_files, open_in_ganttproject
 from jira_gantt.services.perimeter import PerimeterEdit, edit_perimeter
 from jira_gantt.services.pull import PullResult, PullSummary, pull_stream
 from jira_gantt.services.push import PushPreview, PushResult, apply_push, preview_push
@@ -420,6 +420,7 @@ def view(
         push_preview=preview_from_browser,
         push_apply=push_from_browser,
         edit=edit_from_browser,
+        open_files=lambda: open_files(settings.ganttproject_app),
         now=clock.now,
     )
     try:
