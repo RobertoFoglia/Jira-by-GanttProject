@@ -41,6 +41,7 @@ from jira_gantt.gan.colors import (
 )
 from jira_gantt.gan.reader import GanFile, GanTask, parse_tree, read_gan
 from jira_gantt.gan.render import TaskRenderer, add_dependency, set_custom, set_notes
+from jira_gantt.gan.review import review_plan, review_plans
 from jira_gantt.jira.client import JiraClient
 from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue
 from jira_gantt.models.snapshot import JiraSnapshot
@@ -142,7 +143,7 @@ def pull_stream(slug: str, *, client: JiraClient, settings: Settings, now: datet
     outside = _outside(client, fetched, definition, [*_snapshot_keys(latest), *gan.by_key()])
     calendar = WorkCalendar()
     start = max(definition.start_date or today, today)
-    plan = build_plan(fetched.issues, start, calendar, settings.hours_per_day)
+    plan = build_plan(fetched.issues, start, calendar, settings.hours_per_day, review_plans(gan))
     version = store.next_version(slug, today)
 
     summary = PullSummary(
@@ -290,7 +291,8 @@ class _Updater:
             self.summary.status_changes.append((issue.key, old_status, issue.status))
         values = dict(self.renderer.custom_values(planned))
         for name, _ in columns.JIRA_COLUMNS:
-            set_custom(element, self.column_ids[name], values.get(name, ""))
+            if name not in columns.USER_COLUMNS:
+                set_custom(element, self.column_ids[name], values.get(name, ""))
 
         kept_dates = (issue.key, "start") in kept or (issue.key, "duration") in kept
         is_issue_leaf = all(self.gan.value(child, columns.SEGMENT_OF) for child in task.children)
@@ -500,6 +502,8 @@ class _Updater:
                 issue=issue,
                 start=task.start,
                 duration=task.duration,
+                complete=task.complete,
+                review=review_plan(self.gan, task),
                 estimate_source=self.planned[key].estimate_source if key in self.planned else "",
             )
             if task.color.lower() in APPLICATION_COLORS or not task.color:

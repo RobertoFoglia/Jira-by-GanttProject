@@ -83,14 +83,24 @@
         <taskproperty id="tpc9" name="Under review since" type="custom" valuetype="date"/>
         <taskproperty id="tpc10" name="Released on" type="custom" valuetype="date"/>
         <taskproperty id="tpc11" name="Segment of" type="custom" valuetype="text"/>
+        <taskproperty id="tpc12" name="Test planned on" type="custom" valuetype="date"/>
+        <taskproperty id="tpc13" name="Test days" type="custom" valuetype="int"/>
       </taskproperties>
-      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Digital signature" color="#1E88E5" meeting="false" start="2026-10-15" duration="10" complete="14" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
+      <task id="0" uid="d7152110d266575789a45ddf388b0119" name="Digital signature" color="#FB8C00" meeting="false" start="2026-10-15" duration="10" complete="14" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-1" expand="true">
+        <notes><![CDATA[[jira-gantt]
+  At risk (computed on 2026-10-22):
+  - behind schedule: 14% complete, 50% expected by today, ends on 2026-10-28
+  [/jira-gantt]]]></notes>
         <customproperty taskproperty-id="tpc0" value="FD-1"/>
         <customproperty taskproperty-id="tpc1" value="Epic"/>
         <customproperty taskproperty-id="tpc2" value="In Progress"/>
         <customproperty taskproperty-id="tpc6" value="summary"/>
         <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Contract signing" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="22" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
+        <task id="1" uid="e2064783eefd5ed4b38252196c30c7f6" name="Contract signing" color="#FB8C00" meeting="false" start="2026-10-15" duration="7" complete="22" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-2" expand="true">
+          <notes><![CDATA[[jira-gantt]
+  At risk (computed on 2026-10-22):
+  - behind schedule: 22% complete, 71% expected by today, ends on 2026-10-23
+  [/jira-gantt]]]></notes>
           <depend id="4" type="2" difference="0" hardness="Strong"/>
           <customproperty taskproperty-id="tpc0" value="FD-2"/>
           <customproperty taskproperty-id="tpc1" value="Story"/>
@@ -98,7 +108,11 @@
           <customproperty taskproperty-id="tpc3" value="Laura Bianchi"/>
           <customproperty taskproperty-id="tpc6" value="summary"/>
           <customproperty taskproperty-id="tpc8" value="2026-10-15"/>
-          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Signing service" color="#1E88E5" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
+          <task id="2" uid="9264d2a120b455019be3adb8356e8e21" name="Signing service" color="#FB8C00" meeting="false" start="2026-10-15" duration="7" complete="0" webLink="http%3A%2F%2Fjira.test%3A8080%2Fbrowse%2FFD-21" expand="true">
+            <notes><![CDATA[[jira-gantt]
+  At risk (computed on 2026-10-22):
+  - behind schedule: 0% complete, 71% expected by today, ends on 2026-10-23
+  [/jira-gantt]]]></notes>
             <customproperty taskproperty-id="tpc0" value="FD-21"/>
             <customproperty taskproperty-id="tpc1" value="Sub-task"/>
             <customproperty taskproperty-id="tpc2" value="In Progress"/>

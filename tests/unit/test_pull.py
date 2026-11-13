@@ -336,3 +336,21 @@ def test_the_resources_column_is_added_once(
     copy = rollback(store, "digital-signature", "v002", LATER.replace(hour=12)).version
     record = copy.read_record()
     assert record is not None and record.columns_added == ["tpd13"]
+
+
+def test_the_test_columns_set_by_hand_survive_the_pull(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    path = store.latest("digital-signature").gan
+    tree = etree.parse(str(path), etree.XMLParser(strip_cdata=False))
+    ids = {p.get("name"): p.get("id") for p in tree.iter("taskproperty")}
+    [fd3] = tree.xpath("//task[customproperty[@taskproperty-id='tpc0' and @value='FD-3']]")
+    etree.SubElement(fd3, "customproperty", {"taskproperty-id": ids["Test planned on"], "value": "2026-11-16"})
+    etree.SubElement(fd3, "customproperty", {"taskproperty-id": ids["Test days"], "value": "3"})
+    tree.write(str(path), xml_declaration=True, encoding="UTF-8")
+
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+
+    gan = read_gan(store.latest("digital-signature").gan)
+    fd3_task = gan.by_key()["FD-3"]
+    assert (gan.value(fd3_task, "Test planned on"), gan.value(fd3_task, "Test days")) == ("2026-11-16", "3")

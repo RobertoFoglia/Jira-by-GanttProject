@@ -58,8 +58,12 @@ uv run jira-gantt view                            # every stream in the browser,
 `view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
 once under the bars, the PULL button of a tab runs the pull of that stream and PUSH its push (a preview first, then
 the writing after your confirmation); both show the output of the command. **To do** (or I) hides the closed
-issues, **Under review** (or U) shows only the tickets in review, and a red flag ⚑ marks the tickets flagged on Jira
-(the bar keeps its status color; teal is for in review). Click a column header to sort
+issues, **Under review** (or U) shows only the tickets in review, **Critical** (or C) only the critical path, and a red
+flag ⚑ marks the tickets flagged on Jira. Orange bars are behind schedule (ending soon with too little % complete),
+purple bars are in review: development in green, the wait for the test dashed, the test in purple. To plan a test
+later, fill "Test planned on" (and "Test days") in GanttProject: the next pull ends the bar with the test. The status
+bar shows the SPI and forecast end of the stream; `jira-gantt status` adds SPI per epic, chronic slips and the
+critical path. Click a column header to sort
 (Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
 switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
 Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:

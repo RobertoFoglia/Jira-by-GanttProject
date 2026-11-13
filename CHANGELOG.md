@@ -15,6 +15,13 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
   page as in the terminal, and the **In progress** button hiding the closed issues.
 - **Viewer**: **Under review** button (U) showing only the tickets in review, and a red flag ⚑ before the name of
   the tickets flagged on Jira.
+- **Risk metrics** (`services/risk.py`): critical path (Critical button and outlined bars in the viewer), SPI and
+  forecast end per epic and for the stream, chronic slips, in test for too long; in the progress report and the
+  viewer.
+- **Behind schedule**: orange bars for started tasks ending within 5 working days with % complete more than 15 points
+  below the expected one; the reason goes into the note.
+- **Testing phase** on the bar of an issue in review: "Test planned on" and "Test days" columns (filled by hand); the
+  bar ends with the test, the push does not count the wait as work, the viewer draws development, wait and test.
 
 - **People as resources**: creation and pull add as GanttProject resources everyone assignable in the Jira
   projects of the stream (active users, display name and username only); resources are never removed.
@@ -49,7 +56,8 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 - **Flag**: a flag on Jira no longer makes the bar red (it does not mean the issue stopped); flagged issues are listed
   apart as "Flagged" and do not force the push confirmation.
-- **In review** has its own bar color, teal `#00897B`; blue is for in progress only.
+- **In review** has its own bar color, purple `#8E24AA`; blue is for in progress only. The filter buttons of the
+  viewer are grouped and filled with their color when on.
 - **Perimeter as a union**: tickets, several JQL queries and exclusions together (`[perimeter]` with `tickets`,
   `jqls`, `exclude`); new commands `stream show`, `stream add`, `stream remove`, `stream exclude`, `stream include`, with
   the history of the changes in `stream.toml`. `stream create --jql` is repeatable and combinable with `--ticket`.

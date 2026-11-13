@@ -6,6 +6,17 @@ From {{ s.version }} of stream `{{ s.slug }}`{% if s.snapshot_at %} (Jira data r
 |---|---|---|---|
 | {{ s.total }} | {{ s.ready }} | {{ s.in_progress }} | {{ s.to_do }} |
 
+## Schedule index (SPI) against "{{ s.baseline }}"
+
+SPI = % complete / % expected today by the baseline: 1 on plan, below 1 late. The forecast end stretches the baseline
+span by the SPI.
+
+| Epic | Complete | Expected | SPI | Forecast end |
+|---|---|---|---|---|
+{% for row in s.schedule %}
+| {% if loop.first %}**{{ row.name }}** (stream){% else %}{{ row.key ~ " — " if row.key }}{{ row.name }}{% endif %} | {{ row.earned }}% | {{ row.planned }}% | {{ "%.2f" | format(row.spi) if row.spi is not none else "–" }} | {{ row.forecast_end.isoformat() if row.forecast_end else "–" }} |
+{% endfor %}
+
 ## Ready this week ({{ s.ready_this_week | length }})
 
 {% for key, name, day in s.ready_this_week %}
@@ -65,6 +76,24 @@ None.
 ## Ending in the next two weeks ({{ s.upcoming | length }})
 
 {% for key, name, day in s.upcoming %}
+- {{ day }} — {{ key }} — {{ name }}
+{% else %}
+None.
+{% endfor %}
+
+## Chronic slips ({{ s.chronic | length }})
+
+{% for slip in s.chronic %}
+- {{ slip.key }} — {{ slip.name }}: later in each of the last {{ slip.weeks }} weeks, {{ slip.days_lost }} working days lost
+{% else %}
+None.
+{% endfor %}
+
+## Critical path ({{ s.critical | length }})
+
+Open tasks without float: a delay of any of them moves the end of the stream.
+
+{% for key, name, day in s.critical %}
 - {{ day }} — {{ key }} — {{ name }}
 {% else %}
 None.

@@ -2,7 +2,7 @@
   --bg: #ffffff; --surface: #f7f8fa; --raised: #ffffff; --text: #1b2230; --muted: #5f6b7c; --faint: #8a94a3;
   --line: #e2e5ea; --line-strong: #cfd4db; --stripe: #fafbfc; --hover: #eef4ff; --selected: #dce8fd;
   --weekend: #f1f3f6; --holiday: #fdecec; --today: #d92d20; --accent: #1e6fd9; --accent-hover: #1a5fbb;
-  --on-accent: #ffffff; --focus: #1e6fd9; --summary: #3b4554; --bar: #8aa4c8; --arrow: #8792a2;
+  --on-accent: #ffffff; --focus: #1e6fd9; --summary: #3b4554; --bar: #8aa4c8; --arrow: #8792a2; --critical: #1b2230;
   --later: #e53935; --earlier: #2e9d4a; --same: #9aa4b2; --ok: #0e7c3a; --warn: #a15c07; --bad: #b42318;
   --tip-bg: #1b2230; --tip-text: #f5f7fa; --shadow: 0 8px 28px rgba(16, 24, 40, .16);
   --row: 32px; --head: 84px; --th: 48px; --radius: 8px;
@@ -14,7 +14,7 @@
   --bg: #12151a; --surface: #191d23; --raised: #20252d; --text: #e7e9ed; --muted: #a3acb9; --faint: #7d8796;
   --line: #2a3039; --line-strong: #39414c; --stripe: #161a1f; --hover: #1f2a3a; --selected: #233753;
   --weekend: #1b2027; --holiday: #36222a; --today: #f97066; --accent: #4f8ff0; --accent-hover: #6aa1f3;
-  --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5;
+  --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5; --critical: #f2f4f7;
   --later: #f04438; --earlier: #47cd89; --same: #6c7685; --ok: #47cd89; --warn: #fdb022; --bad: #f97066;
   --tip-bg: #e7e9ed; --tip-text: #12151a; --shadow: 0 8px 28px rgba(0, 0, 0, .45);
   --tone-mix: 16%;
@@ -24,7 +24,7 @@
     --bg: #12151a; --surface: #191d23; --raised: #20252d; --text: #e7e9ed; --muted: #a3acb9; --faint: #7d8796;
     --line: #2a3039; --line-strong: #39414c; --stripe: #161a1f; --hover: #1f2a3a; --selected: #233753;
     --weekend: #1b2027; --holiday: #36222a; --today: #f97066; --accent: #4f8ff0; --accent-hover: #6aa1f3;
-    --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5;
+    --on-accent: #0b0e12; --focus: #6aa1f3; --summary: #d0d5dd; --bar: #5b7aa6; --arrow: #8b95a5; --critical: #f2f4f7;
     --later: #f04438; --earlier: #47cd89; --same: #6c7685; --ok: #47cd89; --warn: #fdb022; --bad: #f97066;
     --tip-bg: #e7e9ed; --tip-text: #12151a; --shadow: 0 8px 28px rgba(0, 0, 0, .45);
   --tone-mix: 16%;
@@ -73,6 +73,14 @@ button, select, input { font: inherit; color: inherit; }
 .seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line-strong); }
 .seg button[aria-pressed="true"] { background: var(--selected); font-weight: 600; }
+/* filters: filled with their status color when on */
+/* off: the color of the filtered status with the tint of the table rows; on: the full color */
+.seg button.filter-btn { background: color-mix(in srgb, var(--fill) var(--tone-mix), var(--raised)); }
+.seg button.filter-btn[aria-pressed="true"] { background: var(--fill); color: #ffffff; }
+#inProgress { --fill: #1E88E5; }
+#underReview { --fill: #8E24AA; }
+#criticalOnly { --fill: var(--critical); }
+#criticalOnly[aria-pressed="true"] { color: var(--bg); }
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent;
   animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -142,6 +150,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .filter.invalid { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 20%, transparent); }
 .trow.context { opacity: .55; }
 /* the status color of the row: a flat, light tint of the bar color and a 3px accent on the edge */
+.td.name .type-icon { flex: none; margin-right: 6px; }
+.td.name .type-icon.none { width: 16px; height: 16px; visibility: hidden; }
 .td.name .flag { flex: none; color: var(--bad); margin-right: 4px; font-size: 12px; line-height: 1; }
 .trow.toned { background: color-mix(in srgb, var(--tone) var(--tone-mix), var(--bg)); box-shadow: inset 3px 0 0 var(--tone); }
 .trow.toned .td.key { color: color-mix(in srgb, var(--muted) 70%, var(--text)); }  /* stays AA on the tint */
@@ -174,6 +184,7 @@ svg text { fill: var(--muted); font-size: 11px; }
 svg .head-strong { fill: var(--text); font-weight: 600; }
 svg .bar-label { font-size: 11px; font-weight: 600; pointer-events: none; }
 .bar { cursor: default; }
+.bar.critical rect.fill, .bar.critical path.fill { stroke: var(--critical); stroke-width: 2; }  /* no float */
 .bar:hover rect.fill, .bar:hover path.fill { filter: brightness(1.06); stroke: var(--text); stroke-width: 1; }
 
 /* status bar, tooltip, states */

@@ -129,7 +129,7 @@ def test_started_at_column(document: etree._ElementTree) -> None:
 
 @pytest.mark.parametrize(
     ("key", "color"),
-    [("FD-22", "#43A047"), ("FD-4", "#9E9E9E"), ("FD-3", "#9E9E9E"), ("FD-21", "#1E88E5")],
+    [("FD-22", "#43A047"), ("FD-4", "#9E9E9E"), ("FD-3", "#9E9E9E"), ("FD-21", "#FB8C00")],  # FD-21: behind
 )
 def test_bar_color_follows_issue_status(document: etree._ElementTree, key: str, color: str) -> None:
     assert task(document, key).get("color") == color

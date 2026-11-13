@@ -26,6 +26,7 @@ from itertools import pairwise
 from typing import ClassVar
 
 from jira_gantt.models.jira import STARTED_PHASES, IssueKind, JiraIssue, Phase
+from jira_gantt.services.review import ReviewPlan, review_window
 from jira_gantt.workdays import WorkCalendar
 
 NO_EPIC_GROUP = "No epic"
@@ -52,6 +53,7 @@ class PlanTask:
     owner: JiraIssue | None = None  # for a segment: the issue it is a part of
     next_segment: "PlanTask | None" = None
     lag: int = 0  # working days of pause before the next segment
+    review: ReviewPlan = field(default_factory=ReviewPlan)  # the test, while the issue is in review
 
     @property
     def segment_of(self) -> str | None:
@@ -110,11 +112,18 @@ class Plan:
         return {task.key: task for task in self.walk() if task.key}
 
 
-def build_plan(issues: dict[str, JiraIssue], start_date: date, calendar: WorkCalendar, hours_per_day: int) -> Plan:
+def build_plan(
+    issues: dict[str, JiraIssue],
+    start_date: date,
+    calendar: WorkCalendar,
+    hours_per_day: int,
+    reviews: dict[str, ReviewPlan] | None = None,
+) -> Plan:
+    """`reviews`: the test columns of the previous `.gan` by Jira ID (issues in review end with their test)."""
     roots = build_tree(issues)
     plan = Plan(roots, PlanReport())
     _collect_links(plan, issues)
-    _schedule(plan, start_date, calendar, hours_per_day)
+    _schedule(plan, start_date, calendar, hours_per_day, reviews or {})
     return plan
 
 
@@ -182,7 +191,9 @@ def completion(issue: JiraIssue) -> int:
     return min(99, round(100 * spent / (spent + remaining)))
 
 
-def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_day: int) -> None:
+def _schedule(
+    plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_day: int, reviews: dict[str, ReviewPlan]
+) -> None:
     by_key = plan.by_key()
     leaves = [leaf for root in plan.roots for leaf in root.leaves()]
     for leaf in leaves:
@@ -197,7 +208,7 @@ def _schedule(plan: Plan, start_date: date, calendar: WorkCalendar, hours_per_da
     origin_start = calendar.next_workday(start_date)
     for leaf in leaves:
         if leaf.issue is not None:
-            _place_started(leaf, leaf.issue, origin_start, calendar)
+            _place_started(leaf, leaf.issue, origin_start, calendar, reviews.get(leaf.issue.key, ReviewPlan()))
 
     predecessors = _leaf_predecessors(plan, by_key)
     ends: dict[int, date] = {id(leaf): calendar.add(leaf.start, leaf.duration) for leaf in leaves if leaf.start}
@@ -253,13 +264,17 @@ def _split_suspended(leaf: PlanTask, issue: JiraIssue, origin_start: date, calen
     leaf.children = segments
 
 
-def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar) -> None:
+def _place_started(
+    leaf: PlanTask, issue: JiraIssue, origin_start: date, calendar: WorkCalendar, review: ReviewPlan
+) -> None:
     """Leaves already started or closed stay where Jira puts them: dependencies do not move them.
 
     - closed: ends on the day it became ready (or released, or resolved); starts at the transition to "In Progress"
       if known, otherwise the duration comes from the logged time;
     - in progress, with a known transition to "In Progress": starts that day and lasts until the start date plus the
-      remaining estimate.
+      remaining estimate;
+    - in review: starts that day and ends with its test (`services/review.py`): development until the review, then
+      the test on its planned date ("Test planned on") for its "Test days".
     To-do leaves stay without a date: the topological order places them.
     """
     started = calendar.next_workday(issue.started_at) if issue.started_at else None
@@ -271,6 +286,13 @@ def _place_started(leaf: PlanTask, issue: JiraIssue, origin_start: date, calenda
             leaf.start, leaf.duration = started, calendar.count(started, end)
         else:
             leaf.start = calendar.subtract(end, leaf.duration)
+    elif started is not None and issue.current_phase is Phase.IN_REVIEW and issue.review_since is not None:
+        leaf.review = review
+        window = review_window(issue.review_since, review, calendar)
+        if started < window.dev_end:
+            leaf.start, leaf.duration = started, calendar.count(started, window.test_end)
+        else:  # in review on the day it started
+            leaf.start, leaf.duration = window.test_start, calendar.count(window.test_start, window.test_end)
     elif started is not None and issue.current_phase in STARTED_PHASES | {Phase.SUSPENDED}:
         leaf.start = started
         leaf.duration += calendar.count(started, max(origin_start, started))

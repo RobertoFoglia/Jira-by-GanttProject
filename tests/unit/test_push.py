@@ -1,7 +1,9 @@
+import json
 from datetime import date, datetime
 from pathlib import Path
 
 import pytest
+from lxml import etree
 
 from jira_gantt.config import Settings
 from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
@@ -111,3 +113,25 @@ def test_client_writes_only_planning_fields(client: JiraClient) -> None:
     with pytest.raises(JiraRequestError, match="not allowed by the project"):
         client._request("DELETE", "/rest/api/2/issue/FD-1")
     assert PlanningUpdate(due_date=date(2026, 1, 2)).is_empty() is False
+
+
+def test_the_wait_for_the_test_is_not_remaining_work(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    """FD-3 developed Thu 22 - Fri 23, in review since Mon 26, test on Tue 3 November for 2 days: 4 days of work."""
+    version = store.latest("digital-signature")
+    snapshot = json.loads(version.snapshot.read_text(encoding="utf-8"))
+    fd3 = next(issue for issue in snapshot["issues"] if issue["key"] == "FD-3")
+    fd3.update(status="Under Review", phase="in review", review_since="2026-10-26")
+    version.snapshot.write_text(json.dumps(snapshot), encoding="utf-8")
+    edit_by_hand(version.gan, "FD-3", start="2026-10-22", duration="10", complete="0")
+    tree = etree.parse(str(version.gan), etree.XMLParser(strip_cdata=False))
+    ids = {p.get("name"): p.get("id") for p in tree.iter("taskproperty")}
+    [task] = tree.xpath("//task[customproperty[@taskproperty-id='tpc0' and @value='FD-3']]")
+    for name, value in {"Under review since": "2026-10-26", "Test planned on": "2026-11-03", "Test days": "2"}.items():
+        etree.SubElement(task, "customproperty", {"taskproperty-id": ids[name], "value": value})
+    tree.write(str(version.gan), xml_declaration=True, encoding="UTF-8")
+
+    fd3_changes = changes_of(preview_push("digital-signature", client=client, settings=settings).changes, "FD-3")
+    assert fd3_changes["Remaining estimate"] == ("-", "32h")  # not the 10 days of the bar
+    assert fd3_changes["Due date"] == ("-", "2026-11-04")  # the end of the test

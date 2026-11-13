@@ -4,7 +4,8 @@ From the latest version of the `.gan` and the Jira snapshot it was built with:
 - issues that became ready in the current week;
 - slips: tasks that now end later (or earlier) than in a baseline, by default the latest weekly one before this week;
 - blocked, late, flagged, suspended and at-risk issues;
-- what ends in the next two weeks.
+- what ends in the next two weeks;
+- the risk metrics (`services/risk.py`): schedule index and forecast end per epic, chronic slips, critical path.
 """
 
 from dataclasses import dataclass, field
@@ -13,13 +14,22 @@ from datetime import date, datetime, timedelta
 from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
 from jira_gantt.gan import columns
-from jira_gantt.gan.builder import CREATION_BASELINE, week_baseline
+from jira_gantt.gan.builder import week_baseline
 from jira_gantt.gan.colors import BarStatus, bar_status, flag_note, risk_reasons
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
+from jira_gantt.gan.review import review_plan
 from jira_gantt.models.jira import JiraIssue, Phase
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.services.report import render_template
+from jira_gantt.services.risk import (
+    ChronicSlip,
+    ScheduleIndex,
+    chronic_slips,
+    critical_tasks,
+    default_baseline,
+    schedule_index,
+)
 from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, write_new
 from jira_gantt.workdays import WorkCalendar
 
@@ -47,6 +57,9 @@ class StatusSummary:
     flagged: list[tuple[str, str, str]] = field(default_factory=list)  # key, name, flag note line
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
     upcoming: list[tuple[str, str, str]] = field(default_factory=list)
+    schedule: list[ScheduleIndex] = field(default_factory=list)  # the stream first, then each epic
+    chronic: list[ChronicSlip] = field(default_factory=list)
+    critical: list[tuple[str, str, str]] = field(default_factory=list)  # key, name, last day; by end date
 
 
 @dataclass
@@ -74,7 +87,7 @@ def status_report(slug: str, *, settings: Settings, now: datetime, baseline: str
     issues = {issue.key: issue for issue in snapshot.issues} if snapshot else {}
     today = now.date()
     calendar = WorkCalendar()
-    reference = baseline or _default_baseline(gan, today)
+    reference = baseline or default_baseline(gan, today)
     if reference not in gan.baselines():
         raise StreamError(f"baseline '{reference}' not found in {version.gan.name}: {', '.join(gan.baselines())}")
 
@@ -88,6 +101,14 @@ def status_report(slug: str, *, settings: Settings, now: datetime, baseline: str
         snapshot_at=f"{snapshot.read_at.astimezone(ROME):%Y-%m-%d %H:%M}" if snapshot else "",
     )
     _collect(summary, gan, issues, gan.baseline(reference), today, calendar)
+    summary.schedule = schedule_index(gan, reference, today, calendar)
+    summary.chronic = chronic_slips(gan, calendar)
+    critical = critical_tasks(gan, calendar)
+    summary.critical = [
+        (key, task.name, _last(calendar.add(task.start, task.duration), calendar))
+        for key, task in sorted(gan.by_key().items(), key=lambda item: calendar.add(item[1].start, item[1].duration))
+        if task.id in critical and not task.is_summary
+    ]
     store.move_to_history(slug)
     path = store.next_status_report(slug, today)
     write_new(path, render_template("status_report.md.j2", summary).encode("utf-8"))
@@ -168,7 +189,14 @@ def _check(
     gan: GanFile, task: GanTask, issue: JiraIssue, issues: dict[str, JiraIssue], today: date, calendar: WorkCalendar
 ) -> tuple[BarStatus, list[str]]:
     """Bar status and at-risk reasons of a task, as the colors and notes of the `.gan` compute them."""
-    proxy = PlanTask(name=task.name, issue=issue, start=task.start, duration=task.duration)
+    proxy = PlanTask(
+        name=task.name,
+        issue=issue,
+        start=task.start,
+        duration=task.duration,
+        complete=task.complete,
+        review=review_plan(gan, task),
+    )
     status = bar_status(proxy, issues, today, calendar)
     return status, risk_reasons(_with_source(proxy, gan, task), today, calendar)
 
@@ -177,13 +205,6 @@ def _with_source(proxy: PlanTask, gan: GanFile, task: GanTask) -> PlanTask:
     source = gan.value(task, columns.ESTIMATE_SOURCE)
     proxy.estimate_source = EstimateSource.OLD_NAMES.get(source, source)
     return proxy
-
-
-def _default_baseline(gan: GanFile, today: date) -> str:
-    """The latest weekly baseline before this week, otherwise the creation one."""
-    current = week_baseline(today)
-    weekly = [name for name in gan.baselines() if name.startswith("Week ") and name < current]
-    return weekly[-1] if weekly else CREATION_BASELINE
 
 
 def _issues(snapshot: bytes) -> dict[str, JiraIssue]:

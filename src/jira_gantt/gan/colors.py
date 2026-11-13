@@ -5,14 +5,16 @@ The first matching rule wins, in this order (see CLAUDE.md, "Bar colors"):
 2. red, blocked: a "blocked" status, or an issue already in progress with an "is blocked by" link to an open issue
    of the stream (for a to-do issue that link is just the planning dependency);
 3. red, late: the last day of the task falls after the Jira due date, or is already past;
-4. teal: in review (test and validation); 5. blue: in progress; 6. grey: to do or suspended.
+4. orange, behind schedule: started (not in review), ending within 5 working days, and its % complete is more than
+   15 points below the share of its working days already elapsed: it is going late, the risk must be managed;
+5. purple: in review (test and validation); 6. blue: in progress; 7. grey: to do or suspended.
 
 A flag on Jira (e.g. "Impediment") does not mean the issue stopped: it has no color, it goes into the note and the
 viewer shows a red flag before the name.
 Tasks without an issue, discarded issues and issues no longer in Jira: light grey.
 
-"At risk" has no color: the reasons (to estimate, Jira due date within 5 working days) go into the task note, next to
-the status color.
+The risk reasons (to estimate, Jira due date within 5 working days, behind schedule, in review for too long) go into
+the task note; only "behind schedule" has its own color.
 
 "Today" is the date of the version, not the clock: the same plan always gives the same colors.
 """
@@ -23,9 +25,13 @@ from typing import Final
 
 from jira_gantt.models.jira import STARTED_PHASES, JiraIssue, Phase
 from jira_gantt.services.plan import EstimateSource, PlanTask
+from jira_gantt.services.review import review_window
 from jira_gantt.workdays import WorkCalendar
 
 AT_RISK_WORKDAYS: Final = 5
+BEHIND_WORKDAYS: Final = 5  # orange when the end is this close...
+BEHIND_POINTS: Final = 15  # ...and the % complete is this many points below the expected one
+REVIEW_AGING_WORKDAYS: Final = 5  # in review for longer than this: a risk reason
 BLOCKED_STATUS_WORDS: Final = ("blocked", "blocc", "imped")  # English and Italian status names
 NO_LONGER_IN_JIRA: Final = "no longer in Jira"
 REMOVED_FROM_PERIMETER: Final = "removed from perimeter"
@@ -40,6 +46,7 @@ class BarStatus(StrEnum):
     DONE = "done"
     BLOCKED = "blocked"
     LATE = "late"
+    BEHIND = "behind schedule"
     IN_REVIEW = "in review"
     IN_PROGRESS = "in progress"
     TO_DO = "to do"
@@ -50,21 +57,23 @@ PALETTE: Final = {
     BarStatus.DONE: "#43A047",
     BarStatus.BLOCKED: "#E53935",
     BarStatus.LATE: "#E53935",
-    BarStatus.IN_REVIEW: "#00897B",
+    BarStatus.BEHIND: "#FB8C00",
+    BarStatus.IN_REVIEW: "#8E24AA",
     BarStatus.IN_PROGRESS: "#1E88E5",
     BarStatus.TO_DO: "#9E9E9E",
     BarStatus.OUTSIDE_JIRA: "#CFD8DC",
 }
 
-# colors written by earlier versions of the application (by issue type, amber for "at risk"): `pull` may recolor them
-LEGACY_COLORS: Final = frozenset({"#7b1fa2", "#2e7d32", "#1565c0", "#64b5f6", "#9e9e9e", "#FB8C00"})
+# colors written by earlier versions of the application (by issue type, teal for in review): `pull` may recolor them
+LEGACY_COLORS: Final = frozenset({"#7b1fa2", "#2e7d32", "#1565c0", "#64b5f6", "#9e9e9e", "#00897B"})
 APPLICATION_COLORS: Final = frozenset(c.lower() for c in {*PALETTE.values(), *LEGACY_COLORS})
 
 # (color, code, meaning), for the report legend
 LEGEND: Final = (
     ("Green", PALETTE[BarStatus.DONE], "done"),
     ("Red", PALETTE[BarStatus.BLOCKED], "blocked, or late: ends after the Jira due date or should already be over"),
-    ("Teal", PALETTE[BarStatus.IN_REVIEW], "in review: test and validation"),
+    ("Orange", PALETTE[BarStatus.BEHIND], "behind schedule: ends within 5 working days with too little % complete"),
+    ("Purple", PALETTE[BarStatus.IN_REVIEW], "in review: test and validation"),
     ("Blue", PALETTE[BarStatus.IN_PROGRESS], "in progress"),
     ("Grey", PALETTE[BarStatus.TO_DO], "to do"),
     ("Light grey", PALETTE[BarStatus.OUTSIDE_JIRA], "group without an issue, or issue no longer in Jira"),
@@ -83,6 +92,8 @@ def bar_status(task: PlanTask, issues: dict[str, JiraIssue], today: date, calend
         last_day = _last_day(task.start, task.duration, calendar)
         if last_day < today or (issue.due_date is not None and last_day > issue.due_date):
             return BarStatus.LATE
+    if behind(task, today, calendar) is not None:
+        return BarStatus.BEHIND
     if issue.current_phase is Phase.IN_REVIEW:
         return BarStatus.IN_REVIEW
     if issue.current_phase in STARTED_PHASES:
@@ -103,7 +114,42 @@ def risk_reasons(task: PlanTask, today: date, calendar: WorkCalendar) -> list[st
         if workdays <= AT_RISK_WORKDAYS:
             when = "today" if workdays <= 1 else f"in {workdays} working days, today included"
             reasons.append(f"Jira due date close: {issue.due_date.isoformat()} ({when})")
+    if (progress := behind(task, today, calendar)) is not None and task.start is not None:
+        last = _last_day(task.start, task.duration, calendar).isoformat()
+        reasons.append(f"behind schedule: {progress[0]}% complete, {progress[1]}% expected by today, ends on {last}")
+    if (age := review_age(task, today, calendar)) is not None and age > REVIEW_AGING_WORKDAYS:
+        reasons.append(f"in test for {age} working days, since {testing_start(task, calendar)}")
     return reasons
+
+
+def behind(task: PlanTask, today: date, calendar: WorkCalendar) -> tuple[int, int] | None:
+    """(% complete, % expected by today) of a started open task ending within 5 working days and more than 15 points
+    behind; None otherwise. Expected = working days before today / duration."""
+    issue = task.issue
+    if issue is None or issue.is_done or task.start is None or task.duration <= 0 or task.start > today:
+        return None
+    if issue.current_phase is Phase.IN_REVIEW:
+        return None  # development is over: the test has its own risks (late, in test for too long)
+    last = _last_day(task.start, task.duration, calendar)
+    if last < today or calendar.count(today, last + timedelta(days=1)) > BEHIND_WORKDAYS:
+        return None  # already past: that is late, red
+    expected = round(min(calendar.count(task.start, today), task.duration) * 100 / task.duration)
+    return (task.complete, expected) if task.complete < expected - BEHIND_POINTS else None
+
+
+def testing_start(task: PlanTask, calendar: WorkCalendar) -> date | None:
+    """When the test of an issue in review starts: its planned date ("Test planned on"), else the review start."""
+    issue = task.issue
+    if issue is None or issue.current_phase is not Phase.IN_REVIEW or issue.review_since is None:
+        return None
+    return review_window(issue.review_since, task.review, calendar).test_start
+
+
+def review_age(task: PlanTask, today: date, calendar: WorkCalendar) -> int | None:
+    """Working days the test has been going on (today excluded), or None if the issue is not in review. A test
+    planned for later is a decision, not a risk: the waiting days do not count."""
+    start = testing_start(task, calendar)
+    return None if start is None else calendar.count(start, today)
 
 
 def risk_note(reasons: list[str], today: date) -> str:

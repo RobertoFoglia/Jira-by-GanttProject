@@ -2,9 +2,10 @@ from datetime import date
 
 import pytest
 
-from jira_gantt.gan.colors import PALETTE, BarStatus, bar_status, risk_note, risk_reasons
+from jira_gantt.gan.colors import PALETTE, BarStatus, bar_status, behind, review_age, risk_note, risk_reasons
 from jira_gantt.models.jira import IssueKind, JiraIssue, Phase, StatusCategory
 from jira_gantt.services.plan import EstimateSource, PlanTask
+from jira_gantt.services.review import ReviewPlan
 from jira_gantt.workdays import WorkCalendar
 
 TODAY = date(2026, 10, 22)  # Thursday
@@ -142,9 +143,8 @@ def test_group_and_gone_issue_are_outside_jira() -> None:
         assert status_of(task(gone)) is BarStatus.OUTSIDE_JIRA
 
 
-def test_blocked_and_late_share_red_and_there_is_no_amber() -> None:
+def test_blocked_and_late_share_red() -> None:
     assert PALETTE[BarStatus.BLOCKED] == PALETTE[BarStatus.LATE] == "#E53935"
-    assert "#FB8C00" not in PALETTE.values()
 
 
 def test_a_flag_keeps_the_status_color() -> None:
@@ -154,10 +154,60 @@ def test_a_flag_keeps_the_status_color() -> None:
     assert status_of(task(flagged)) is BarStatus.IN_PROGRESS
 
 
-def test_in_review_is_teal_unless_late() -> None:
+def test_in_review_is_purple_unless_late() -> None:
     review = issue(category=StatusCategory.IN_PROGRESS, status="Under Review")
     review.phase = Phase.IN_REVIEW
-    assert status_of(task(review)) is BarStatus.IN_REVIEW
-    assert PALETTE[BarStatus.IN_REVIEW] == "#00897B"
+    assert status_of(task(review, duration=20)) is BarStatus.IN_REVIEW
+    assert PALETTE[BarStatus.IN_REVIEW] == "#8E24AA"
     review.due_date = date(2026, 10, 22)
     assert status_of(task(review, duration=3)) is BarStatus.LATE
+
+
+def started(complete: int, *, days_ago: int = 6, duration: int = 8) -> PlanTask:
+    """An in-progress task started `days_ago` working days before TODAY (2026-10-22, a Thursday)."""
+    t = task(issue(category=StatusCategory.IN_PROGRESS), start=CAL.subtract(TODAY, days_ago), duration=duration)
+    t.complete = complete
+    return t
+
+
+def test_behind_schedule_is_orange() -> None:
+    """6 of 8 days elapsed (75% expected), ends within 5 working days: under 60% is behind."""
+    assert status_of(started(10)) is BarStatus.BEHIND
+    assert PALETTE[BarStatus.BEHIND] == "#FB8C00"
+    assert behind(started(10), TODAY, CAL) == (10, 75)
+    reasons = risk_reasons(started(10), TODAY, CAL)
+    assert any(r.startswith("behind schedule: 10% complete, 75% expected") for r in reasons)
+    assert status_of(started(60)) is BarStatus.IN_PROGRESS  # 15 points of tolerance
+
+
+def test_not_behind_when_far_from_the_end_or_not_started() -> None:
+    assert status_of(started(0, days_ago=6, duration=20)) is BarStatus.IN_PROGRESS  # 14 days left
+    not_yet = task(issue(category=StatusCategory.IN_PROGRESS), start=date(2026, 10, 26), duration=3)
+    assert behind(not_yet, TODAY, CAL) is None
+
+
+def test_late_wins_over_behind() -> None:
+    t = started(0)
+    assert t.issue is not None
+    t.issue.due_date = date(2026, 10, 22)  # ends on the 23rd: after the Jira due date
+    assert status_of(t) is BarStatus.LATE
+
+
+def test_test_aging_is_a_risk_reason() -> None:
+    review = issue(category=StatusCategory.IN_PROGRESS, status="Under Review")
+    review.phase = Phase.IN_REVIEW
+    review.review_since = date(2026, 10, 12)  # 8 working days before TODAY
+    in_test = task(review, duration=20)
+    assert review_age(in_test, TODAY, CAL) == 8
+    assert "in test for 8 working days, since 2026-10-12" in risk_reasons(in_test, TODAY, CAL)
+    review.review_since = date(2026, 10, 19)
+    assert not risk_reasons(task(review, duration=20), TODAY, CAL)
+
+
+def test_a_test_planned_later_does_not_age() -> None:
+    """In review since the 12th, but the test is planned on the 20th: 2 days of test, not 8 of review."""
+    review = issue(category=StatusCategory.IN_PROGRESS, status="Under Review")
+    review.phase, review.review_since = Phase.IN_REVIEW, date(2026, 10, 12)
+    planned = task(review, duration=20)
+    planned.review = ReviewPlan(date(2026, 10, 20), 3)
+    assert review_age(planned, TODAY, CAL) == 2

@@ -455,3 +455,58 @@ def test_a_flagged_ticket_has_a_red_flag_before_its_name(page: Page, store: Stre
     page.reload()
     page.wait_for_selector("#chartSvg .bar")
     expect(page.locator("#tableBody .flag")).to_have_count(0)
+
+
+def test_filters_are_filled_with_their_color_when_on(page: Page) -> None:
+    background = lambda selector: page.locator(selector).evaluate("e => getComputedStyle(e).backgroundColor")  # noqa: E731
+    page.click("#inProgress")
+    page.click("#underReview")
+    assert background("#inProgress") == "rgb(30, 136, 229)"  # #1E88E5, blue
+    assert background("#underReview") == "rgb(142, 36, 170)"  # #8E24AA, purple
+    page.keyboard.press("u")
+    assert background("#underReview") != "rgb(142, 36, 170)"
+
+
+def test_critical_shows_the_tasks_without_float(page: Page) -> None:
+    critical = page.evaluate("() => [...document.querySelectorAll('#chartSvg .bar.critical')].map((b) => b.dataset.id)")
+    assert critical  # the example has a critical path, outlined
+    page.keyboard.press("c")
+    expect(page.locator("#criticalOnly")).to_have_attribute("aria-pressed", "true")
+    shown = page.locator("#tableBody .trow:not(.context)").evaluate_all("rows => rows.map((r) => r.dataset.id)")
+    assert set(shown) == set(critical)
+    expect(page.locator("#status")).to_contain_text("Show all, not only critical")
+    page.click("#showAllCritical")
+    expect(page.locator("#criticalOnly")).to_have_attribute("aria-pressed", "false")
+
+
+def test_an_issue_in_review_shows_development_wait_and_test(page: Page, store: StreamStore) -> None:
+    """FD-21 developed from Thu 15 October, in review since Tue 20, its test planned on Mon 2 November for 2 days."""
+    path = store.latest("digital-signature").gan
+    tree = etree.parse(str(path), etree.XMLParser(strip_cdata=False))
+    ids = {p.get("name"): p.get("id") for p in tree.iter("taskproperty")}
+    [task] = tree.xpath("//task[customproperty[@taskproperty-id='tpc0' and @value='FD-21']]")
+    values = {"Status": "Under Review", "Under review since": "2026-10-20", "Test planned on": "2026-11-02",
+              "Test days": "2"}  # fmt: skip
+    for name, value in values.items():
+        found = task.find(f"customproperty[@taskproperty-id='{ids[name]}']")
+        if found is None:
+            found = etree.SubElement(task, "customproperty", {"taskproperty-id": ids[name]})
+        found.set("value", value)
+    tree.write(str(path), xml_declaration=True, encoding="UTF-8")
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    bar = page.locator(f"#chartSvg .bar[data-id='{task.get('id')}']")
+    expect(bar.locator("rect.fill").first).to_have_attribute("fill", "#43A047")  # development: done
+    expect(bar.locator("line.test-wait")).to_have_count(1)  # the wait: no bar
+    expect(bar.locator("rect.fill.test")).to_have_attribute("fill", re.compile("#8E24AA|#E53935|#FB8C00"))
+    expect(bar.locator("rect.fill.test title")).to_have_text("Test planned on 2026-11-02, 2 days")
+
+
+def test_type_icons_before_the_names_and_status_colors_on_parent_bars(page: Page) -> None:
+    row = lambda key: page.locator("#tableBody .trow", has=page.locator(".td.key", has_text=re.compile(f"^{key}$")))  # noqa: E731
+    expect(row("FD-1").locator(".type-icon title")).to_have_text("Epic")
+    expect(row("FD-2").locator(".type-icon title")).to_have_text("Story")
+    expect(row("FD-21").locator(".type-icon title")).to_have_text("Sub-task")
+    epic_id = row("FD-1").get_attribute("data-id")
+    epic = page.locator(f"#chartSvg .bar[data-id='{epic_id}'] .fill").first.get_attribute("fill") or ""
+    assert epic.upper() in {"#1E88E5", "#FB8C00", "#E53935", "#9E9E9E", "#8E24AA"}  # its status color, not neutral

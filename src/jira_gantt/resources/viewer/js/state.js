@@ -44,6 +44,7 @@ export const openOnly = () => Boolean(store.get("openOnly", false));
 
 export const REVIEW_PHASE = "in review";
 export const reviewOnly = () => Boolean(store.get("reviewOnly", false));
+export const criticalOnly = () => Boolean(store.get("criticalOnly", false));
 
 /** The tasks without the closed issues and everything below them, when "In progress" is on. */
 export function openTasks(tasks) {

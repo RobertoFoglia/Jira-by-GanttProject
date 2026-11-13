@@ -49,7 +49,7 @@ export function renderTable(items, options) {
           : '<span class="caret none"></span>';
         // flagged on Jira: a red flag before the name, the row and the bar keep their status color
         const flag = row.flag ? `<span class="flag" role="img" aria-label="Flagged" title="${esc(row.flag)}">⚑</span>` : "";
-        return `<div class="td name" style="width:${c.width}px;padding-left:${4 + row.level * 16}px">${caret}${flag}<div class="scroll" title="${esc(value)}"><span class="label">${esc(value)}</span></div></div>`;
+        return `<div class="td name" style="width:${c.width}px;padding-left:${4 + row.level * 16}px">${caret}${typeIcon(row)}${flag}<div class="scroll" title="${esc(row.schedule ? `${value} — ${row.schedule}` : value)}"><span class="label">${esc(value)}</span></div></div>`;
       }
       if (c.id === "tpd14" && value) return `<div class="td" style="width:${c.width}px"><span class="swatch" style="background:${esc(value)}"></span><span class="text">${esc(value)}</span></div>`;
       const kind = c.id === keyColumn ? " key" : NUMERIC_KINDS.has(c.kind) ? " num" : "";
@@ -94,6 +94,22 @@ export function renderTable(items, options) {
     const input = $("tableHead").querySelector(`.filter[data-col="${CSS.escape(focus.col)}"]`);
     if (input) { input.focus(); input.setSelectionRange(focus.at, focus.at); }
   }
+}
+
+// Jira issue types: own simple glyphs in the usual Jira colors (16px, a white sign on a rounded square)
+const TYPE_ICONS = {
+  epic: ["#904EE2", '<path d="M9 3 5 9h3l-1 4 4-6H8l1-4Z" fill="#fff"/>'],  // lightning
+  story: ["#63BA3C", '<path d="M5.5 4h5v8L8 10l-2.5 2Z" fill="#fff"/>'],  // bookmark
+  task: ["#4BADE8", '<path d="m5 8.2 2 2 4-4.4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'],  // check
+  subtask: ["#4BADE8", '<rect x="4.5" y="4.5" width="4" height="4" fill="none" stroke="#fff" stroke-width="1.3"/><rect x="7.5" y="7.5" width="4" height="4" fill="#fff"/>'],
+  bug: ["#E5493A", '<circle cx="8" cy="8" r="3" fill="#fff"/>'],
+};
+
+function typeIcon(row) {
+  const icon = TYPE_ICONS[row.kind];
+  if (!icon) return '<span class="type-icon none"></span>';
+  const type = row.type_name || row.kind;
+  return `<svg class="type-icon" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${esc(type)}"><title>${esc(type)}</title><rect width="16" height="16" rx="3" fill="${icon[0]}"/>${icon[1]}</svg>`;
 }
 
 /** The status color of a row (the color of its bar): only a plain hex color is used. */

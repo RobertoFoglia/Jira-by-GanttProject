@@ -19,6 +19,8 @@ STARTED_AT: Final = "In progress since"
 UNDER_REVIEW_SINCE: Final = "Under review since"
 RELEASED_ON: Final = "Released on"
 SEGMENT_OF: Final = "Segment of"  # on the parts of an issue split by suspensions: the Jira ID of the issue
+TEST_PLANNED_ON: Final = "Test planned on"  # set by hand: when the test of an issue in review starts
+TEST_DAYS: Final = "Test days"  # set by hand: how long the test lasts (empty: 1 day)
 
 # Earlier names of each column, for reading older .gan files
 OLD_NAMES: Final = {
@@ -46,8 +48,13 @@ JIRA_COLUMNS: Final = (
     (STARTED_AT, "date"),
     (UNDER_REVIEW_SINCE, "date"),
     (RELEASED_ON, "date"),
-    (SEGMENT_OF, "text"),  # new columns are always appended at the end, so existing ids never change
+    (SEGMENT_OF, "text"),
+    (TEST_PLANNED_ON, "date"),
+    (TEST_DAYS, "int"),  # new columns are always appended at the end, so existing ids never change
 )
+
+# columns the user fills in GanttProject: the application never writes them
+USER_COLUMNS: Final = frozenset({TEST_PLANNED_ON, TEST_DAYS})
 
 # TaskDefaultColumn of GanttProject (verified in 3.3): id → (name shown, width). They need no taskproperty.
 DEFAULT_COLUMNS: Final = {

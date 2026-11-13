@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from jira_gantt.services.plan import NO_EPIC_GROUP, EstimateSource, Link, build_plan
+from jira_gantt.services.review import ReviewPlan
 from jira_gantt.workdays import WorkCalendar
 from tests.conftest import FakeJira, raw_issue
 from tests.conftest import mapped_issues as issues_of
@@ -156,3 +157,23 @@ def test_open_suspension_resumes_on_the_start_date(fake_jira: FakeJira, cal: Wor
     )
     task = build_plan(issues_of(fake_jira), START, cal, hours_per_day=8).by_key()["T-1"]
     assert [(s.start, s.duration) for s in task.children] == [(date(2026, 10, 12), 3), (START, 1)]
+
+
+def test_an_issue_in_review_ends_with_its_test(fake_jira: FakeJira, cal: WorkCalendar) -> None:
+    """Developed Mon 5 - Fri 9, in review since Mon 12: without a planned date the test is Mon 12, 1 day."""
+    fake_jira.add(
+        raw_issue(
+            "T-1",
+            "Task",
+            status="Under Review",
+            remaining_h=40,
+            history=[("2026-10-05", "In Progress"), ("2026-10-12", "Under Review")],
+        )
+    )
+    issues = issues_of(fake_jira)
+    task = build_plan(issues, START, cal, hours_per_day=8).by_key()["T-1"]
+    assert (task.start, cal.add(task.start or START, task.duration)) == (date(2026, 10, 5), date(2026, 10, 13))
+    # the test planned in the .gan for Mon 2 November, 2 days: the bar ends with it, the wait in between
+    planned = build_plan(issues, START, cal, 8, {"T-1": ReviewPlan(date(2026, 11, 2), 2)}).by_key()["T-1"]
+    assert (planned.start, cal.add(planned.start or START, planned.duration)) == (date(2026, 10, 5), date(2026, 11, 4))
+    assert planned.review == ReviewPlan(date(2026, 11, 2), 2)

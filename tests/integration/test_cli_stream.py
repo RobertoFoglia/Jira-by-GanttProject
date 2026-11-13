@@ -177,7 +177,7 @@ def test_pull_versions_and_rollback_commands(settings: Settings, stream_example:
     assert pulled.exit_code == 0, pulled.output
     assert "v002 built on v001" in pulled.output
     assert "baseline: Before pull 2026-10-22 10:30" in pulled.output
-    assert "At risk (1)" in pulled.output
+    assert "At risk (4)" in pulled.output
     assert "Check the report:" in pulled.output and "digital-signature-latest.diff.md" in pulled.output
     latest = stream_dir(settings) / "digital-signature-latest.diff.md"
     assert (
@@ -198,7 +198,7 @@ def test_push_command_previews_then_applies(settings: Settings, stream_example: 
     preview = runner.invoke(app, ["push", "digital-signature"])
     assert preview.exit_code == 0, preview.output
     assert "Preview only: nothing written" in preview.output
-    assert "At risk (1)" in preview.output
+    assert "At risk (4)" in preview.output
     assert "FD-4 — Notifications & alerts <email>: to estimate" in preview.output
     assert "Check the report:" in preview.output
     assert "digital-signature-latest.diff.md" in preview.output

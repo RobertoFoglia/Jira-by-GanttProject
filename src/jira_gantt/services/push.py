@@ -5,7 +5,8 @@
    - start → Target start and Start Date; end (last working day, the end in GanttProject is exclusive) → Due date
      and Target end;
    - only for issues without child issues: remaining estimate = working days × (100 − % complete) / 100 × hours per
-     day; the original estimate only if empty on Jira. Stories with sub-tasks get dates only, so Jira does not count
+     day (for an issue in review, the working days of development and test, never the wait for the test); the
+     original estimate only if empty on Jira. Stories with sub-tasks get dates only, so Jira does not count
      the estimates twice.
    - the assignee: the resource allocated in GanttProject (Jira display name), when different from Jira's; the name
      is resolved among the users assignable to the issue, and an unknown or ambiguous name is skipped. A task without
@@ -29,10 +30,11 @@ from jira_gantt.config import Settings
 from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of, work_tasks
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
+from jira_gantt.gan.review import task_window
 from jira_gantt.jira.client import JiraClient, PlanningFields, PlanningUpdate
 from jira_gantt.jira.errors import JiraError
 from jira_gantt.jira.mapping import FieldIds, resolve_field_ids, status_category
-from jira_gantt.models.jira import DONE_PHASES, IssueKind, JiraIssue
+from jira_gantt.models.jira import DONE_PHASES, IssueKind, JiraIssue, Phase
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.version import PushRecord
 from jira_gantt.services.fetch import BATCH, JQL_BY_KEY
@@ -261,6 +263,10 @@ def _compare(
     has_child_issues = len(segments) < len(task.children)
     last_day = calendar.previous_workday(calendar.add(task.start, task.duration)) if task.duration > 0 else task.start
     work_days = sum(s.duration for s in segments) if segments else task.duration
+    in_review = read is not None and read.current_phase is Phase.IN_REVIEW
+    if not segments and (window := task_window(gan, task, in_review, calendar)) is not None:
+        # development and test only: the wait for the test is not work
+        work_days = calendar.count(task.start, window.dev_end) + calendar.count(window.test_start, window.test_end)
 
     values: dict[str, Any] = {}
     changes: list[PushChange] = []

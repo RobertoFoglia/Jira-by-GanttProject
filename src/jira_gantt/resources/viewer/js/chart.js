@@ -98,25 +98,31 @@ export function renderChart(view, tasks, chosen, describe, context = new Set()) 
         `<text class="bar-label" x="${cx + r + 4}" y="${cy + 4}" style="fill:var(--text)">${esc(label)}</text></g>`;
       return;
     }
-    const color = task.summary ? cssVar("--summary") : (task.color || cssVar("--bar"));
+    // an issue in review: development (done: green), the wait for the test (dashed, no bar), the test (purple)
+    const test = !task.summary && task.test ? task.test : null;
+    // summaries too take the status color of their issue (epic, story); groups without a color stay neutral
+    const color = test ? DEV_DONE : (task.color || cssVar(task.summary ? "--summary" : "--bar"));
+    const devRight = test ? Math.max(Math.min(x(test.dev_end), right), left + 3) : right;
     const dark = luminance(color) < 0.45;
     const ink = dark ? "#ffffff" : "#1b2230";  // text and completion strip: in contrast with the bar
     const top = y + barTop, h = task.summary ? barHeight - 4 : barHeight;
     const clip = `clip-${state.active}-${task.id}`;
-    defs.push(`<clipPath id="${clip}"><rect x="${left + 4}" y="${top}" width="${Math.max(w - 8, 0)}" height="${h}"/></clipPath>`);
+    const dw = devRight - left;  // the part carrying text and % strip: the whole bar, or the development of a review
+    defs.push(`<clipPath id="${clip}"><rect x="${left + 4}" y="${top}" width="${Math.max(dw - 8, 0)}" height="${h}"/></clipPath>`);
     let shape = task.summary
       ? `<path class="fill" d="M${left} ${top} H${right} V${top + h + 4} L${right - 5} ${top + h} H${left + 5} L${left} ${top + h + 4} Z" fill="${esc(color)}"/>`
-      : `<rect class="fill" x="${left}" y="${top}" width="${w}" height="${h}" rx="4" fill="${esc(color)}"/>`;
-    const stripY = task.summary ? top + 1.5 : top + h - PROGRESS - 1.5, stripW = Math.max(w - 6, 0);
+      : `<rect class="fill" x="${left}" y="${top}" width="${dw}" height="${h}" rx="4" fill="${esc(color)}"/>`;
+    if (test) shape += testParts(task, test, x, devRight, top, h);
+    const stripY = task.summary ? top + 1.5 : top + h - PROGRESS - 1.5, stripW = Math.max(dw - 6, 0);
     shape += `<rect x="${left + 3}" y="${stripY}" width="${stripW}" height="${PROGRESS}" rx="2" fill="${ink}" opacity=".25" pointer-events="none"/>`;
     if (task.complete > 0) {
       shape += `<rect x="${left + 3}" y="${stripY}" width="${stripW * Math.min(task.complete, 100) / 100}" height="${PROGRESS}" rx="2" fill="${ink}" opacity=".95" pointer-events="none"/>`;
     }
     const full = barText(task);
-    const text = textWidth(full) <= w - 8 ? full : label;  // only in the overview zooms: a short bar shows the key, clipped
+    const text = textWidth(full) <= dw - 8 ? full : label;  // only in the overview zooms: a short bar shows the key, clipped
     const textY = task.summary ? top + PROGRESS + 1.5 + (h - PROGRESS - 1.5) / 2 + 3.5 : top + (h - PROGRESS - 1.5) / 2 + 4.5;
-    shape += `<text class="bar-label sticky" data-left="${left}" data-right="${right}" data-tw="${textWidth(text)}" x="${left + 5}" y="${textY}" clip-path="url(#${clip})" style="fill:${ink};font-size:${task.summary ? 10 : 11}px">${esc(text)}</text>`;
-    body += `<g class="bar" data-id="${task.id}" data-row="${i}"${context.has(task.id) ? ' opacity=".45"' : ""}>${shape}</g>`;
+    shape += `<text class="bar-label sticky" data-left="${left}" data-right="${devRight}" data-tw="${textWidth(text)}" x="${left + 5}" y="${textY}" clip-path="url(#${clip})" style="fill:${ink};font-size:${task.summary ? 10 : 11}px">${esc(text)}</text>`;
+    body += `<g class="bar${task.critical && !task.summary ? " critical" : ""}" data-id="${task.id}" data-row="${i}"${context.has(task.id) ? ' opacity=".45"' : ""}>${shape}</g>`;
   });
 
   const rowOf = new Map(tasks.map((task, i) => [task.id, i])), byId = new Map(view.tasks.map((t) => [t.id, t]));
@@ -128,9 +134,11 @@ export function renderChart(view, tasks, chosen, describe, context = new Set()) 
     const y1 = rowOf.get(dep.predecessor) * rowHeight + rowHeight / 2, y2 = rowOf.get(dep.successor) * rowHeight + rowHeight / 2;
     const bend = start + 8;
     const path = target >= bend + 6 ? `M${start} ${y1} H${bend} V${y2} H${target - 1}` : `M${start} ${y1} H${bend} V${y1 + (y2 > y1 ? rowHeight / 2 : -rowHeight / 2)} H${target - 10} V${y2} H${target - 1}`;
-    body += `<path d="${path}" fill="none" stroke="var(--arrow)" stroke-width="1.2" marker-end="url(#arrow)" pointer-events="none"/>`;
+    const critical = from.critical && to.critical;  // a link of the critical path
+    body += `<path class="${critical ? "dep critical" : "dep"}" d="${path}" fill="none" stroke="var(${critical ? "--critical" : "--arrow"})" stroke-width="${critical ? 2 : 1.2}" marker-end="url(#${critical ? "arrowCritical" : "arrow"})" pointer-events="none"/>`;
   }
-  const markers = '<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--arrow)"/></marker>';
+  const markers = '<marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--arrow)"/></marker>' +
+    '<marker id="arrowCritical" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="var(--critical)"/></marker>';
   $("chartBody").innerHTML = tasks.length
     ? `<svg id="chartSvg" width="${totalWidth}" height="${height + 24}" role="img" aria-label="Timeline of ${esc(view.title)}"><defs>${markers}${defs.join("")}</defs>${body}</svg>`
     : '<div class="state">No tasks.</div>';
@@ -175,4 +183,20 @@ export function describeTask(chosen) {
     if (task.note) html += `\n\n${esc(task.note)}`;
     return html;
   };
+}
+
+const DEV_DONE = "#43A047";  // development of an issue in review: over
+const IN_TEST = "#8E24AA";
+const ALARM = new Set(["#E53935", "#FB8C00"]);  // late or behind schedule: the test takes that color
+
+/** The wait for the test (a dashed line, the pause stays empty) and the test bar of an issue in review. */
+function testParts(task, test, x, devRight, top, h) {
+  const start = Math.max(x(test.test_start), devRight), end = Math.max(x(test.test_end), start + 3), mid = top + h / 2;
+  const color = ALARM.has((task.color || "").toUpperCase()) ? task.color : IN_TEST;
+  const planned = test.planned ? `planned on ${test.planned}` : "from the review";
+  let parts = "";
+  if (start > devRight + 1) {
+    parts += `<line class="test-wait" x1="${devRight + 2}" y1="${mid}" x2="${start - 2}" y2="${mid}" stroke="var(--arrow)" stroke-width="1.5" stroke-dasharray="4 3"><title>Waiting for the test until ${esc(test.test_start)}</title></line>`;
+  }
+  return parts + `<rect class="fill test" x="${start}" y="${top}" width="${end - start}" height="${h}" rx="4" fill="${esc(color)}"><title>Test ${esc(planned)}, ${test.days} day${test.days === 1 ? "" : "s"}</title></rect>`;
 }

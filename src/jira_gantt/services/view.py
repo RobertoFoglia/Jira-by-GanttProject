@@ -29,12 +29,16 @@ from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of
 from jira_gantt.gan.colors import FLAG_NOTE_TITLE
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
+from jira_gantt.gan.review import review_plan, task_window
+from jira_gantt.models.jira import Phase
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.workflow import Workflow
+from jira_gantt.services.risk import critical_tasks, default_baseline, schedule_index
 from jira_gantt.services.targets import Target
 from jira_gantt.workdays import WorkCalendar
 
 _MARGIN_DAYS = 7
+_STREAM = -1  # key of the whole stream in the schedule texts (task ids are never negative)
 _PRIORITIES = {"3": "Lowest", "0": "Low", "1": "Normal", "2": "High", "4": "Highest"}
 Kind = Literal["text", "int", "double", "date", "percent"]
 _DEFAULT_KINDS: dict[str, Kind] = {"tpd4": "date", "tpd5": "date", "tpd6": "int", "tpd7": "percent", "tpd10": "int"}
@@ -47,6 +51,16 @@ class ViewColumn(BaseModel):
     width: int
     visible: bool  # shown in the GanttProject table
     kind: Kind = "text"
+
+
+class ViewTest(BaseModel):
+    """The parts of the bar of an issue in review (`services/review.py`); ends are exclusive calendar days."""
+
+    dev_end: date  # development: from the task start to here
+    test_start: date  # the wait for the test, if any, from dev_end to here
+    test_end: date
+    planned: str  # "Test planned on", as written in the .gan, or ""
+    days: int
 
 
 class ViewTask(BaseModel):
@@ -68,6 +82,11 @@ class ViewTask(BaseModel):
     assignee: str
     note: str
     flag: str  # the "Flagged (…)" line of the note while the issue is flagged on Jira, otherwise ""
+    critical: bool = False  # open task without float, or a summary above one (`services/risk.py`)
+    schedule: str = ""  # on epics: "SPI 0.82 · forecast end 2026-12-18" against the default baseline
+    test: ViewTest | None = None  # an issue in review: development, wait for the test, test
+    kind: str = ""  # Jira issue type, for its icon: epic, story, task, subtask, bug; "" without an issue
+    type_name: str = ""  # the type as Jira names it ("Storia", "Bug"…)
     values: dict[str, str]  # column id → text shown
 
 
@@ -124,6 +143,7 @@ class GanttView(BaseModel):
     baselines: list[ViewBaseline]
     holidays: list[ViewHoliday]
     resources: list[ViewResource]
+    schedule: str = ""  # the whole stream: "SPI 0.82 · forecast end 2026-12-18 (against "Week 2026-W45")"
 
 
 def revision(target: Target) -> str:
@@ -150,6 +170,11 @@ def gantt_view(target: Target, today: date, workflow: Workflow | None = None) ->
         )
         for task, level in _walk(gan.roots, 0)
     ]
+    critical = critical_tasks(gan, calendar)
+    schedule = _schedule(gan, today, calendar)
+    for view_task in tasks:
+        view_task.critical = view_task.id in critical
+        view_task.schedule = schedule.get(view_task.id, "")
     by_id = {task.id: task for task in gan.tasks()}
     baselines = [
         ViewBaseline(
@@ -182,7 +207,24 @@ def gantt_view(target: Target, today: date, workflow: Workflow | None = None) ->
         baselines=baselines,
         holidays=[ViewHoliday(day=day, name=name) for day, name in calendar.holidays_between(start, end)],
         resources=_resources(gan, calendar),
+        schedule=schedule.get(_STREAM, ""),
     )
+
+
+def _schedule(gan: GanFile, today: date, calendar: WorkCalendar) -> dict[int, str]:
+    """SPI and forecast end by epic id (`_STREAM` for the whole stream), against the baseline of the status report."""
+    reference = default_baseline(gan, today)
+    if reference not in gan.baselines():
+        return {}
+    stream, *epics = schedule_index(gan, reference, today, calendar)
+    texts = {}
+    for row, task_id in [(stream, _STREAM), *zip(epics, (root.id for root in gan.roots), strict=True)]:
+        if row.spi is not None:
+            forecast = f" · forecast end {row.forecast_end.isoformat()}" if row.forecast_end else ""
+            texts[task_id] = f"SPI {row.spi:.2f}{forecast}"
+    if _STREAM in texts:
+        texts[_STREAM] += f' (against "{reference}")'
+    return texts
 
 
 def _walk(tasks: list[GanTask], level: int) -> list[tuple[GanTask, int]]:
@@ -292,6 +334,7 @@ def _task(
     }
     custom = {p.get("taskproperty-id", ""): p.get("value", "") for p in task.element.findall("customproperty")}
     values = {column.id: defaults.get(column.id, custom.get(column.id, "")) for column in table}
+    phase = workflow.mapped_phase(gan.value(task, columns.STATUS))
     return ViewTask(
         id=task.id,
         name=task.name,
@@ -307,11 +350,45 @@ def _task(
         complete=task.complete,
         color=task.color,
         status=gan.value(task, columns.STATUS),
-        phase=str(workflow.mapped_phase(gan.value(task, columns.STATUS)) or ""),
+        phase=str(phase or ""),
         assignee=assignee_of(gan, task) or gan.value(task, columns.ASSIGNEE),
         note=note_text,
         flag=next((line for line in note.app_lines if line.startswith(FLAG_NOTE_TITLE)), ""),
         values=values,
+        test=_test(gan, task, phase is Phase.IN_REVIEW and not task.is_summary, calendar),
+        kind=_kind(gan.value(task, columns.TYPE)) if gan.key_of(task) else "",
+        type_name=gan.value(task, columns.TYPE),
+    )
+
+
+# Jira type names in any language (the Type column holds the name, as Jira gives it); any other type is a task
+_KINDS = {
+    "epic": {"epic", "epica"},
+    "story": {"story", "storia", "user story"},
+    "subtask": {"sub-task", "subtask", "sub task", "sottoattività", "sotto-attività", "sotto-task", "sottotask"},
+    "bug": {"bug", "difetto", "anomalia", "defect"},
+}
+
+
+def _kind(type_name: str) -> str:
+    name = type_name.strip().casefold()
+    return next((kind for kind, names in _KINDS.items() if name in names), "task")
+
+
+def _test(gan: GanFile, task: GanTask, in_review: bool, calendar: WorkCalendar) -> ViewTest | None:
+    window = task_window(gan, task, in_review, calendar)
+    if window is None:
+        return None
+
+    def day_after(end: date) -> date:  # the exclusive end of the view: the day after the last working day
+        return calendar.previous_workday(end) + timedelta(days=1)
+
+    return ViewTest(
+        dev_end=day_after(window.dev_end),
+        test_start=window.test_start,
+        test_end=day_after(window.test_end),
+        planned=gan.value(task, columns.TEST_PLANNED_ON),
+        days=review_plan(gan, task).days,
     )
 
 

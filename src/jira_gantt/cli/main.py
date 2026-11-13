@@ -346,6 +346,10 @@ def status(
         f"flagged: {len(s.flagged)}, suspended: {len(s.suspended)}, at risk: {len(s.at_risk)}, "
         f"ending soon: {len(s.upcoming)}"
     )
+    stream = s.schedule[0] if s.schedule else None
+    if stream is not None and stream.spi is not None:
+        forecast = f", forecast end {stream.forecast_end}" if stream.forecast_end else ""
+        console.print(f"  SPI {stream.spi:.2f}{forecast}; chronic slips: {len(s.chronic)}, critical: {len(s.critical)}")
     console.print(f"[bold]Check the report:[/bold] {result.latest}")
     console.print(f"  kept in the history: {result.path}")
 
