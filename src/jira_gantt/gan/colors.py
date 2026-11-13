@@ -2,10 +2,13 @@
 
 The first matching rule wins, in this order (see CLAUDE.md, "Bar colors"):
 1. green: closed issue (always wins);
-2. red, blocked: flagged on Jira (e.g. "Impediment"), a "blocked" status, or an issue already in progress with an
-   "is blocked by" link to an open issue of the stream (for a to-do issue that link is just the planning dependency);
+2. red, blocked: a "blocked" status, or an issue already in progress with an "is blocked by" link to an open issue
+   of the stream (for a to-do issue that link is just the planning dependency);
 3. red, late: the last day of the task falls after the Jira due date, or is already past;
-4. blue: in progress or in review; 5. grey: to do or suspended.
+4. teal: in review (test and validation); 5. blue: in progress; 6. grey: to do or suspended.
+
+A flag on Jira (e.g. "Impediment") does not mean the issue stopped: it has no color, it goes into the note and the
+viewer shows a red flag before the name.
 Tasks without an issue, discarded issues and issues no longer in Jira: light grey.
 
 "At risk" has no color: the reasons (to estimate, Jira due date within 5 working days) go into the task note, next to
@@ -37,6 +40,7 @@ class BarStatus(StrEnum):
     DONE = "done"
     BLOCKED = "blocked"
     LATE = "late"
+    IN_REVIEW = "in review"
     IN_PROGRESS = "in progress"
     TO_DO = "to do"
     OUTSIDE_JIRA = "outside Jira"
@@ -46,6 +50,7 @@ PALETTE: Final = {
     BarStatus.DONE: "#43A047",
     BarStatus.BLOCKED: "#E53935",
     BarStatus.LATE: "#E53935",
+    BarStatus.IN_REVIEW: "#00897B",
     BarStatus.IN_PROGRESS: "#1E88E5",
     BarStatus.TO_DO: "#9E9E9E",
     BarStatus.OUTSIDE_JIRA: "#CFD8DC",
@@ -59,6 +64,7 @@ APPLICATION_COLORS: Final = frozenset(c.lower() for c in {*PALETTE.values(), *LE
 LEGEND: Final = (
     ("Green", PALETTE[BarStatus.DONE], "done"),
     ("Red", PALETTE[BarStatus.BLOCKED], "blocked, or late: ends after the Jira due date or should already be over"),
+    ("Teal", PALETTE[BarStatus.IN_REVIEW], "in review: test and validation"),
     ("Blue", PALETTE[BarStatus.IN_PROGRESS], "in progress"),
     ("Grey", PALETTE[BarStatus.TO_DO], "to do"),
     ("Light grey", PALETTE[BarStatus.OUTSIDE_JIRA], "group without an issue, or issue no longer in Jira"),
@@ -77,6 +83,8 @@ def bar_status(task: PlanTask, issues: dict[str, JiraIssue], today: date, calend
         last_day = _last_day(task.start, task.duration, calendar)
         if last_day < today or (issue.due_date is not None and last_day > issue.due_date):
             return BarStatus.LATE
+    if issue.current_phase is Phase.IN_REVIEW:
+        return BarStatus.IN_REVIEW
     if issue.current_phase in STARTED_PHASES:
         return BarStatus.IN_PROGRESS
     return BarStatus.TO_DO
@@ -124,8 +132,6 @@ def suspension_notes(issue: JiraIssue) -> list[str]:
 
 
 def _is_blocked(issue: JiraIssue, issues: dict[str, JiraIssue]) -> bool:
-    if issue.flag:
-        return True
     if any(word in issue.status.lower() for word in BLOCKED_STATUS_WORDS):
         return True
     if issue.current_phase not in STARTED_PHASES:

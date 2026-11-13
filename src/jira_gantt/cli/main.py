@@ -140,7 +140,7 @@ def stream_create(
     console.print(f"  issues: {summary.total} ({summary.done} closed), to estimate: {len(summary.to_estimate)}")
     _latest(result.latest, result.latest_warning)
     console.print(f"problems: {summary.problems}")
-    _attention(summary.attention, summary.at_risk, result.latest_report)
+    _attention(summary.attention, summary.at_risk, result.latest_report, flagged=summary.flagged)
 
 
 @stream_app.command("show")
@@ -238,7 +238,7 @@ def _print_pull(result: PullResult, out: Console) -> None:
         out.print(f"  [yellow]kept in the .gan, not yet pushed: {len(s.kept_changes)}[/yellow] (`jira-gantt push`)")
     _latest(result.latest, result.latest_warning, out)
     _tree(s, out)
-    _attention(s.red, s.at_risk, result.latest_report, out)
+    _attention(s.red, s.at_risk, result.latest_report, out, s.flagged)
 
 
 def _tree(s: PullSummary, out: Console) -> None:
@@ -314,7 +314,7 @@ def _print_push_preview(preview: PushPreview, out: Console) -> None:
             out.print(f"  {key}: sub-task of {now} on Jira, of {wanted} in the Gantt")
         out.print("  Jira moves sub-tasks only by hand (Move): the push cannot write them.")
         _more(len(preview.manual_moves), out)
-    _attention(preview.attention.red, preview.attention.at_risk, preview.report, out)
+    _attention(preview.attention.red, preview.attention.at_risk, preview.report, out, preview.attention.flagged)
     if not preview.issues:
         out.print("Nothing to write: Jira already has the planning of the .gan.")
 
@@ -343,7 +343,8 @@ def status(
     console.print(f'[bold]{s.stream_name}[/bold] {s.version}{read}, week {s.week}, compared with "{s.baseline}"')
     console.print(
         f"  ready this week: {len(s.ready_this_week)}, slipped: {len(s.slipped)}, blocked or late: {len(s.blocked)}, "
-        f"suspended: {len(s.suspended)}, at risk: {len(s.at_risk)}, ending soon: {len(s.upcoming)}"
+        f"flagged: {len(s.flagged)}, suspended: {len(s.suspended)}, at risk: {len(s.at_risk)}, "
+        f"ending soon: {len(s.upcoming)}"
     )
     console.print(f"[bold]Check the report:[/bold] {result.latest}")
     console.print(f"  kept in the history: {result.path}")
@@ -481,21 +482,28 @@ def _attention(
     at_risk: list[tuple[str, str, list[str]]],
     report: Path | None,
     out: Console = console,
+    flagged: list[tuple[str, str, str]] | None = None,
 ) -> None:
-    """The issues to check and those at risk, then the report that explains them."""
+    """The issues to check (blocked or late, then flagged) and those at risk, then the report that explains them."""
+    flagged = flagged or []
     out.print()
     if red:
         out.print(f"[bold red]To check: blocked or late ({len(red)})[/bold red]")
         for status, key, name in red[:SHOWN]:
             out.print(f"  [red]{status}[/red]  {key} — {escape(name)}")
         _more(len(red), out)
+    if flagged:
+        out.print(f"[bold magenta]Flagged ({len(flagged)})[/bold magenta]")
+        for key, name, line in flagged[:SHOWN]:
+            out.print(f"  {key} — {escape(name)}: [magenta]{escape(line)}[/magenta]")
+        _more(len(flagged), out)
     if at_risk:
         out.print(f"[bold yellow]At risk ({len(at_risk)})[/bold yellow]")
         for key, name, reasons in at_risk[:SHOWN]:
             out.print(f"  {key} — {escape(name)}: [yellow]{escape('; '.join(reasons))}[/yellow]")
         _more(len(at_risk), out)
-    if not red and not at_risk:
-        out.print("[green]No issue blocked, late or at risk.[/green]")
+    if not red and not at_risk and not flagged:
+        out.print("[green]No issue blocked, late, flagged or at risk.[/green]")
     if report is not None:
         out.print(f"[bold]Check the report:[/bold] {report}")
 

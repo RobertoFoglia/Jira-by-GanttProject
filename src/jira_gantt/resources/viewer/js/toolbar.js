@@ -1,7 +1,7 @@
 // The toolbar: PULL, PUSH, edit, the "In progress" filter, zoom, today, baselines and columns menus, theme.
 
 import { $, esc, store } from "./util.js";
-import { MAX_BASELINES, ZOOMS, columnsOf, defaultBaselines, layoutInFile, modeOf, openOnly, perFile, setPerFile, state } from "./state.js";
+import { MAX_BASELINES, ZOOMS, columnsOf, defaultBaselines, layoutInFile, modeOf, openOnly, perFile, reviewOnly, setPerFile, state } from "./state.js";
 import { currentShown, saveLayout } from "./layout.js";
 import { applyTheme, render } from "./app.js";
 import { scrollToToday } from "./chart.js";
@@ -19,7 +19,7 @@ export function renderToolbar(view) {
     ${tab.can_pull ? '<button class="btn primary" id="pull" title="Read Jira and add a new version of this stream">PULL</button>' : '<span class="meta" title="A file given by path: no pull">Read-only file</span>'}
     ${tab.can_push ? '<button class="btn" id="push" title="Write the dates, estimates, assignees and epics of this version to Jira: a preview first, nothing is written without your confirmation">PUSH</button>' : ""}
     <button class="btn" id="edit" title="${editTitle}"${tab.editable ? "" : " disabled"}>✎ Edit in GanttProject</button>
-    ${resources ? "" : `<button class="btn toggle" id="inProgress" aria-pressed="${openOnly()}" title="Hide the closed issues: Approved, Done and Released (I)">To do</button>`}
+    ${resources ? "" : `<div class="seg" role="group" aria-label="Filters"><button type="button" id="inProgress" aria-pressed="${openOnly()}" title="Hide the closed issues: Approved, Done and Released (I)">To do</button><button type="button" id="underReview" aria-pressed="${reviewOnly()}" title="Show only the tickets in review: test and validation (U)">Under review</button></div>`}
     <div class="seg" role="group" aria-label="Chart"><button type="button" data-mode="tasks" aria-pressed="${!resources}" title="Tasks (R)">Tasks</button><button type="button" data-mode="resources" aria-pressed="${resources}" title="Resources and their load (R)">Resources</button></div>
     <div class="group"><span class="meta">Zoom</span><div class="seg" role="group" aria-label="Zoom">${zoomButtons}</div></div>
     <button class="btn" id="today" title="Scroll to today (T)">Today</button>
@@ -48,6 +48,7 @@ export function renderToolbar(view) {
   if (tab.can_pull) $("pull").onclick = () => pull(false);
   if (tab.can_push) $("push").onclick = () => pushPreview();
   $("inProgress")?.addEventListener("click", toggleOpenOnly);
+  $("underReview")?.addEventListener("click", toggleReviewOnly);
   $("edit").onclick = () => editInGanttProject(false);
   for (const button of $("toolbar").querySelectorAll("[data-mode]")) button.onclick = () => setMode(button.dataset.mode);
   if (resources) {
@@ -86,6 +87,13 @@ document.addEventListener("click", () => document.querySelectorAll(".menu.open")
 /** "In progress": closed issues (ready and released phases: Approved, Done, Released…) hidden, with what is below. */
 export function toggleOpenOnly() {
   store.set("openOnly", !openOnly());
+  state.selected = null;
+  render({ keepScroll: true });
+}
+
+/** "Under review": only the tickets in the in-review phase, with their ancestors as context. */
+export function toggleReviewOnly() {
+  store.set("reviewOnly", !reviewOnly());
   state.selected = null;
   render({ keepScroll: true });
 }

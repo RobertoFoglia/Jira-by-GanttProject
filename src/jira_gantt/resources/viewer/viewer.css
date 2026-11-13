@@ -68,7 +68,6 @@ button, select, input { font: inherit; color: inherit; }
 .btn:hover { background: var(--hover); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .btn.primary:hover { background: var(--accent-hover); }
-.btn.toggle[aria-pressed="true"] { background: var(--selected); border-color: var(--accent); font-weight: 600; }
 .btn:disabled { opacity: .6; cursor: progress; }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
 .seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
@@ -143,6 +142,7 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .filter.invalid { border-color: var(--bad); box-shadow: 0 0 0 2px color-mix(in srgb, var(--bad) 20%, transparent); }
 .trow.context { opacity: .55; }
 /* the status color of the row: a flat, light tint of the bar color and a 3px accent on the edge */
+.td.name .flag { flex: none; color: var(--bad); margin-right: 4px; font-size: 12px; line-height: 1; }
 .trow.toned { background: color-mix(in srgb, var(--tone) var(--tone-mix), var(--bg)); box-shadow: inset 3px 0 0 var(--tone); }
 .trow.toned .td.key { color: color-mix(in srgb, var(--muted) 70%, var(--text)); }  /* stays AA on the tint */
 .trow.toned:nth-child(even) { background: color-mix(in srgb, var(--tone) var(--tone-mix), var(--stripe)); }

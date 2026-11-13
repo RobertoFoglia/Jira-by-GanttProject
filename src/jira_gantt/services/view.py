@@ -14,7 +14,8 @@ Resources are those of the file, with their allocations and their load per worki
 GanttProject: the `load` (%) of each allocation, summed over the tasks that carry work (summaries would count twice,
 milestones last no time). Weekends and holidays carry no load.
 
-Every task carries the workflow phase of its status (from the stream workflow), so the page can hide closed issues.
+Every task carries the workflow phase of its status (from the stream workflow), so the page can hide closed issues
+or show only those in review, and the flag line of its note, shown as a red flag before the name.
 """
 
 from datetime import date, timedelta
@@ -26,6 +27,7 @@ from pydantic import BaseModel
 from jira_gantt.clock import ROME
 from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of
+from jira_gantt.gan.colors import FLAG_NOTE_TITLE
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.models.snapshot import JiraSnapshot
 from jira_gantt.models.workflow import Workflow
@@ -65,6 +67,7 @@ class ViewTask(BaseModel):
     phase: str  # the workflow phase of the status ("ready", "released"…), "" for tasks without a known status
     assignee: str
     note: str
+    flag: str  # the "Flagged (…)" line of the note while the issue is flagged on Jira, otherwise ""
     values: dict[str, str]  # column id → text shown
 
 
@@ -307,6 +310,7 @@ def _task(
         phase=str(workflow.mapped_phase(gan.value(task, columns.STATUS)) or ""),
         assignee=assignee_of(gan, task) or gan.value(task, columns.ASSIGNEE),
         note=note_text,
+        flag=next((line for line in note.app_lines if line.startswith(FLAG_NOTE_TITLE)), ""),
         values=values,
     )
 

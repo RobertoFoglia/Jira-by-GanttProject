@@ -42,6 +42,9 @@ export const barText = (task) => `${task.key || task.name.slice(0, 16)}  ${task.
 export const CLOSED_PHASES = new Set(["ready", "released"]);
 export const openOnly = () => Boolean(store.get("openOnly", false));
 
+export const REVIEW_PHASE = "in review";
+export const reviewOnly = () => Boolean(store.get("reviewOnly", false));
+
 /** The tasks without the closed issues and everything below them, when "In progress" is on. */
 export function openTasks(tasks) {
   if (!openOnly()) return tasks;

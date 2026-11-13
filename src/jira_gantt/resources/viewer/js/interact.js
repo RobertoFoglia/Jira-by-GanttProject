@@ -4,7 +4,7 @@ import { $, cssVar, store } from "./util.js";
 import { state } from "./state.js";
 import { render } from "./app.js";
 import { scrollToTask, scrollToToday, stickLabels } from "./chart.js";
-import { setMode, setZoom, toggleOpenOnly } from "./toolbar.js";
+import { setMode, setZoom, toggleOpenOnly, toggleReviewOnly } from "./toolbar.js";
 import { editInGanttProject } from "./pull.js";
 
 /** Hover, tooltip and selection for the rows of the table and their bars; `describe(row, element)` → tooltip html. */
@@ -104,6 +104,7 @@ document.addEventListener("keydown", (event) => {
   else if (event.key === "r" || event.key === "R") setMode(null);
   else if (event.key === "e" || event.key === "E") editInGanttProject(false);
   else if ((event.key === "i" || event.key === "I") && $("inProgress")) toggleOpenOnly();
+  else if ((event.key === "u" || event.key === "U") && $("underReview")) toggleReviewOnly();
   else if (event.key === "+" || event.key === "=") setZoom(levels[Math.min(at + 1, levels.length - 1)]);
   else if (event.key === "-" || event.key === "_") setZoom(levels[Math.max(at - 1, 0)]);
   else if (event.key === "Escape") { document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")); $("tip").style.display = "none"; }

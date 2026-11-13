@@ -6,7 +6,7 @@ from datetime import date
 
 from jinja2 import Environment, PackageLoader, StrictUndefined
 
-from jira_gantt.gan.colors import LEGEND, BarStatus, bar_status, risk_reasons
+from jira_gantt.gan.colors import LEGEND, BarStatus, bar_status, flag_note, risk_reasons
 from jira_gantt.models.stream import StreamDefinition
 from jira_gantt.services.plan import Plan
 from jira_gantt.services.streams import VersionFiles
@@ -34,6 +34,7 @@ class CreationSummary:
     status_counts: dict[str, int] = field(default_factory=dict)
     attention: list[tuple[str, str, str]] = field(default_factory=list)  # red: (status, key, summary)
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # (key, summary, reasons)
+    flagged: list[tuple[str, str, str]] = field(default_factory=list)  # (key, summary, flag note line)
     legend: tuple[tuple[str, str, str], ...] = LEGEND
 
     @property
@@ -77,6 +78,7 @@ class CreationSummary:
                 for status, issue in statuses
                 if status is wanted
             ],
+            flagged=[(issue.key, issue.summary, line) for issue in issues if (line := flag_note(issue))],
             at_risk=[
                 (task.issue.key, task.issue.summary, reasons)
                 for task in plan.walk()

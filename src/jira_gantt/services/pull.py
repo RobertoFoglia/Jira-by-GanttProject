@@ -113,6 +113,7 @@ class PullSummary:
     flags_removed: list[str] = field(default_factory=list)
     red: list[tuple[str, str, str]] = field(default_factory=list)
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
+    flagged: list[tuple[str, str, str]] = field(default_factory=list)  # key, summary, flag note line
     warnings: list[str] = field(default_factory=list)
     columns_added: list[str] = field(default_factory=list)  # names of the columns added to the task table
 
@@ -517,6 +518,8 @@ class _Updater:
             status = bar_status(proxy, self.issues, self.today, self.calendar)
             if status in (BarStatus.BLOCKED, BarStatus.LATE):
                 self.summary.red.append((status.value, key, issue.summary))
+            if flag_line:
+                self.summary.flagged.append((key, issue.summary, flag_line))
             if reasons := risk_reasons(proxy, self.today, self.calendar):
                 self.summary.at_risk.append((key, issue.summary, reasons))
 

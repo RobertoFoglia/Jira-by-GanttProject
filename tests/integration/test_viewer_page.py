@@ -409,3 +409,49 @@ def test_rows_carry_the_status_color_of_their_bar(page: Page, store: StreamStore
     expect(page.locator("#tableBody")).to_contain_text("Signed contracts archive")
     row = page.locator("#tableBody .trow", has_text="Signed contracts archive")
     expect(row).not_to_have_class(re.compile(r"\btoned\b"), timeout=5000)
+
+
+def set_status_and_note(store: StreamStore, key: str, status: str, note: str | None = None) -> None:
+    """As a pull writes them: the Status column and the application section of the note."""
+    path = store.latest("digital-signature").gan
+    tree = etree.parse(str(path), etree.XMLParser(strip_cdata=False))
+    [status_id] = tree.xpath("//taskproperty[@name='Status']/@id")
+    [task] = tree.xpath(f"//task[customproperty[@taskproperty-id='tpc0' and @value='{key}']]")
+    task.find(f"customproperty[@taskproperty-id='{status_id}']").set("value", status)
+    if note is not None:
+        for old in task.findall("notes"):
+            task.remove(old)
+        element = etree.Element("notes")
+        element.text = etree.CDATA(note)
+        task.insert(0, element)
+    tree.write(str(path), xml_declaration=True, encoding="UTF-8")
+
+
+def test_under_review_shows_only_the_tickets_in_review(page: Page, store: StreamStore) -> None:
+    set_status_and_note(store, "FD-21", "Under Review")
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    page.click("#underReview")
+    expect(page.locator("#underReview")).to_have_attribute("aria-pressed", "true")
+    assert [key for _, key, _ in table_rows(page)] == ["FD-1", "FD-2", "FD-21"]  # with its ancestors
+    assert page.locator("#tableBody .trow.context").count() == 2
+    expect(page.locator("#status")).to_contain_text("Show all, not only in review")
+    page.keyboard.press("u")
+    expect(page.locator("#underReview")).to_have_attribute("aria-pressed", "false")
+    assert "FD-22" in [key for _, key, _ in table_rows(page)]
+
+
+def test_a_flagged_ticket_has_a_red_flag_before_its_name(page: Page, store: StreamStore) -> None:
+    line = "Flagged (Impedimento) since 2026-10-20: Storage not available"
+    set_status_and_note(store, "FD-3", "In Progress", f"Customer call\n\n[jira-gantt]\n{line}\n[/jira-gantt]")
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    row = page.locator("#tableBody .trow", has=page.locator(".td.key", has_text="FD-3"))
+    expect(row.locator(".td.name .flag")).to_have_attribute("title", line)
+    expect(row.locator(".td.name .label")).to_have_text("Signed contracts archive")  # the name is not changed
+    assert page.locator("#tableBody .flag").count() == 1
+
+    set_status_and_note(store, "FD-3", "In Progress", "Customer call")  # the flag removed at the next pull
+    page.reload()
+    page.wait_for_selector("#chartSvg .bar")
+    expect(page.locator("#tableBody .flag")).to_have_count(0)

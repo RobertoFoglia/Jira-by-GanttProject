@@ -13,7 +13,7 @@ let filterTimer;
 /**
  * `items`: `[{ row, context }]` in display order; a row has `id`, `level`, `summary`, `values`, `name`.
  * `options`: `view`, `columns`, `nameColumn`, `keyColumn`, `collapsed` (Set), `filtering`, `sort` ([{id, dir}]),
- * `filters` ({id: text}), `keys` (per-file storage keys: widths), `onToggle(id)`, `onSort(keys)`, `onFilter(filters)`,
+ * `filters` ({id: text}), `empty` (text without rows, optional), `keys` (per-file storage keys: widths), `onToggle(id)`, `onSort(keys)`, `onFilter(filters)`,
  * and optionally `onReorder(ids)` (headers can be dragged, or moved with Alt+←/→) and `onResize(id, width)`.
  */
 export function renderTable(items, options) {
@@ -47,7 +47,9 @@ export function renderTable(items, options) {
         const caret = row.summary && !options.filtering
           ? `<button class="caret" data-toggle="${esc(row.id)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(row.name)}">${open ? "▾" : "▸"}</button>`
           : '<span class="caret none"></span>';
-        return `<div class="td name" style="width:${c.width}px;padding-left:${4 + row.level * 16}px">${caret}<div class="scroll" title="${esc(value)}"><span class="label">${esc(value)}</span></div></div>`;
+        // flagged on Jira: a red flag before the name, the row and the bar keep their status color
+        const flag = row.flag ? `<span class="flag" role="img" aria-label="Flagged" title="${esc(row.flag)}">⚑</span>` : "";
+        return `<div class="td name" style="width:${c.width}px;padding-left:${4 + row.level * 16}px">${caret}${flag}<div class="scroll" title="${esc(value)}"><span class="label">${esc(value)}</span></div></div>`;
       }
       if (c.id === "tpd14" && value) return `<div class="td" style="width:${c.width}px"><span class="swatch" style="background:${esc(value)}"></span><span class="text">${esc(value)}</span></div>`;
       const kind = c.id === keyColumn ? " key" : NUMERIC_KINDS.has(c.kind) ? " num" : "";
@@ -60,7 +62,7 @@ export function renderTable(items, options) {
   }).join("");
   $("tableBody").innerHTML = items.length
     ? `<div class="tbody">${body}<div style="height:24px"></div></div>`
-    : `<div class="state">${options.filtering ? "No row matches the filters." : "Nothing to show."}</div>`;
+    : `<div class="state">${options.empty || (options.filtering ? "No row matches the filters." : "Nothing to show.")}</div>`;
 
   for (const caret of $("tableBody").querySelectorAll("[data-toggle]")) {
     caret.onclick = (event) => { event.stopPropagation(); options.onToggle(caret.dataset.toggle); };

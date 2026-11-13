@@ -82,6 +82,14 @@ No changes.
 None.
 {% endfor %}
 
+## Flagged ({{ s.flagged | length }})
+
+{% for key, name, line in s.flagged %}
+- {{ key }} — {{ name }}: {{ line }}
+{% else %}
+None.
+{% endfor %}
+
 ## At risk ({{ s.at_risk | length }})
 
 {% for key, summary, reasons in s.at_risk %}

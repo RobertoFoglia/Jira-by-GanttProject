@@ -3,7 +3,7 @@ from datetime import date
 import pytest
 
 from jira_gantt.gan.colors import PALETTE, BarStatus, bar_status, risk_note, risk_reasons
-from jira_gantt.models.jira import IssueKind, JiraIssue, StatusCategory
+from jira_gantt.models.jira import IssueKind, JiraIssue, Phase, StatusCategory
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.workdays import WorkCalendar
 
@@ -145,3 +145,19 @@ def test_group_and_gone_issue_are_outside_jira() -> None:
 def test_blocked_and_late_share_red_and_there_is_no_amber() -> None:
     assert PALETTE[BarStatus.BLOCKED] == PALETTE[BarStatus.LATE] == "#E53935"
     assert "#FB8C00" not in PALETTE.values()
+
+
+def test_a_flag_keeps_the_status_color() -> None:
+    """A flag (e.g. "Impedimento") does not mean the issue stopped: the viewer shows it before the name."""
+    flagged = issue(category=StatusCategory.IN_PROGRESS)
+    flagged.flag = "Impedimento"
+    assert status_of(task(flagged)) is BarStatus.IN_PROGRESS
+
+
+def test_in_review_is_teal_unless_late() -> None:
+    review = issue(category=StatusCategory.IN_PROGRESS, status="Under Review")
+    review.phase = Phase.IN_REVIEW
+    assert status_of(task(review)) is BarStatus.IN_REVIEW
+    assert PALETTE[BarStatus.IN_REVIEW] == "#00897B"
+    review.due_date = date(2026, 10, 22)
+    assert status_of(task(review, duration=3)) is BarStatus.LATE

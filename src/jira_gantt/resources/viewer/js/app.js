@@ -1,8 +1,8 @@
 // Entry point: tabs, loading, render, status bar, live updates from the server.
 
 import { $, esc, store } from "./util.js";
-import { columnsOf, defaultBaselines, modeOf, openTasks, perFile, setPerFile, state } from "./state.js";
-import { renderToolbar, toggleOpenOnly } from "./toolbar.js";
+import { REVIEW_PHASE, columnsOf, defaultBaselines, modeOf, openTasks, perFile, reviewOnly, setPerFile, state } from "./state.js";
+import { renderToolbar, toggleOpenOnly, toggleReviewOnly } from "./toolbar.js";
 import { renderTable } from "./table.js";
 import { renderChart, scrollToToday } from "./chart.js";
 import { collapseTree, filterTree, orderTree, parseFilter } from "./rows.js";
@@ -127,14 +127,17 @@ function renderTasks(view) {
   const sort = perFile(view, "sort", []).filter((key) => shownIds.has(key.id));
   const filters = perFile(view, "filters", {});
   const parsed = Object.fromEntries(columns.map((c) => [c.id, parseFilter(c.kind, filters[c.id])]));
-  const filtering = Object.values(parsed).some((f) => f && f.test);
+  const review = reviewOnly();
+  const filtering = review || Object.values(parsed).some((f) => f && f.test);
   const collapsed = new Set(perFile(view, "collapsed", []));
   const tasks = openTasks(view.tasks);  // parents come before their children: a hidden parent hides them
   const ordered = orderTree(tasks, sort, kinds);
-  const items = filtering ? filterTree(ordered, parsed) : collapseTree(ordered, collapsed).map((row) => ({ row, context: false }));
+  const keep = review ? (row) => row.phase === REVIEW_PHASE : null;
+  const items = filtering ? filterTree(ordered, parsed, keep) : collapseTree(ordered, collapsed).map((row) => ({ row, context: false }));
   const chosen = perFile(view, "baselines", defaultBaselines(view)).map((n) => view.baselines.find((b) => b.name === n)).filter(Boolean);
   renderTable(items, {
     view, columns, nameColumn: "tpd3", keyColumn: "tpc0", collapsed, filtering, sort, filters, keys: { widths: "widths" },
+    empty: review ? "No ticket in review." : null,
     onToggle: (id) => {
       const key = Number(id);
       collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key);
@@ -153,7 +156,7 @@ function renderTasks(view) {
   const issues = view.tasks.filter((t) => t.key && !t.summary);
   return {
     shown: items.filter((item) => !item.context).length, total: view.tasks.length, noun: "tasks", filtering, sorting: sort.length > 0,
-    closedHidden: tasks.length < view.tasks.length,
+    closedHidden: tasks.length < view.tasks.length, review,
     extra: `${issues.filter((t) => t.complete >= 100).length}/${issues.length} issues complete`,
   };
 }
@@ -161,19 +164,21 @@ function renderTasks(view) {
 function renderStatus(view, counts) {
   const resources = modeOf(view) === "resources";
   const message = $("flash") ? [$("flash").className, $("flash").textContent] : ["", ""];  // survives the redraw
-  const partial = counts.filtering || counts.closedHidden;
+  const partial = counts.filtering || counts.closedHidden;  // "Under review" counts as filtering
   const shown = partial ? `<strong>${counts.shown}</strong> of ${counts.total} ${counts.noun} shown` : `<strong>${counts.total}</strong> ${counts.noun}`;
   $("status").innerHTML = `<span>${shown} · ${counts.extra}</span>` +
     (counts.closedHidden ? '<button class="link" id="showClosed" title="Turn off In progress (I)">Show closed issues</button>' : "") +
-    (counts.filtering ? '<button class="link" id="clearFilters">Clear filters</button>' : "") +
+    (counts.review ? '<button class="link" id="showAll" title="Turn off Under review (U)">Show all, not only in review</button>' : "") +
+    (counts.filtering && !counts.review ? '<button class="link" id="clearFilters">Clear filters</button>' : "") +
     (counts.sorting ? '<button class="link" id="clearSort">Clear sorting</button>' : "") +
     (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
     `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
-    `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> in progress · <kbd>E</kbd> edit</span>`;
+    `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>E</kbd> edit</span>`;
   $("flash").className = message[0];
   $("flash").textContent = message[1];
   const clear = (key) => () => { setPerFile(view, key, key.endsWith("filters") ? {} : []); render({ keepScroll: true }); };
-  if (counts.filtering) $("clearFilters").onclick = clear(resources ? "rfilters" : "filters");
+  if (counts.review) $("showAll").onclick = toggleReviewOnly;
+  if ($("clearFilters")) $("clearFilters").onclick = clear(resources ? "rfilters" : "filters");
   if (counts.sorting) $("clearSort").onclick = clear(resources ? "rsort" : "sort");
   if (counts.closedHidden) $("showClosed").onclick = toggleOpenOnly;
 }

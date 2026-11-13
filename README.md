@@ -57,8 +57,9 @@ uv run jira-gantt view                            # every stream in the browser,
 
 `view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
 once under the bars, the PULL button of a tab runs the pull of that stream and PUSH its push (a preview first, then
-the writing after your confirmation); both show the output of the command. **In progress** (or I) hides the closed
-issues. Click a column header to sort
+the writing after your confirmation); both show the output of the command. **To do** (or I) hides the closed
+issues, **Under review** (or U) shows only the tickets in review, and a red flag ⚑ marks the tickets flagged on Jira
+(the bar keeps its status color; teal is for in review). Click a column header to sort
 (Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
 switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
 Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:

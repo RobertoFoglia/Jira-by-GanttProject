@@ -99,14 +99,15 @@ export function orderTree(rows, keys, kinds) {
 }
 
 /**
- * The rows matching every filter (`{columnId: parsed filter}`), plus their ancestors marked as `context`.
- * Returns `[{ row, context }]` in the given order.
+ * The rows matching every filter (`{columnId: parsed filter}`) and `keep(row)`, when given, plus their ancestors
+ * marked as `context`. Returns `[{ row, context }]` in the given order.
  */
-export function filterTree(rows, filters) {
+export function filterTree(rows, filters, keep = null) {
   const active = Object.entries(filters).filter(([, f]) => f && f.test);
-  if (!active.length) return rows.map((row) => ({ row, context: false }));
+  if (!active.length && !keep) return rows.map((row) => ({ row, context: false }));
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const matches = new Set(rows.filter((row) => active.every(([id, f]) => f.test(row.values[id] ?? ""))).map((r) => r.id));
+  const matching = (row) => (!keep || keep(row)) && active.every(([id, f]) => f.test(row.values[id] ?? ""));
+  const matches = new Set(rows.filter(matching).map((r) => r.id));
   const shown = new Set(matches);
   for (const id of matches) {
     let parent = byId.get(id)?.parent;

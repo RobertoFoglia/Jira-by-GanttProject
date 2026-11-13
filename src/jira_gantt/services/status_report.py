@@ -3,7 +3,7 @@
 From the latest version of the `.gan` and the Jira snapshot it was built with:
 - issues that became ready in the current week;
 - slips: tasks that now end later (or earlier) than in a baseline, by default the latest weekly one before this week;
-- blocked, late, suspended and at-risk issues;
+- blocked, late, flagged, suspended and at-risk issues;
 - what ends in the next two weeks.
 """
 
@@ -14,7 +14,7 @@ from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
 from jira_gantt.gan import columns
 from jira_gantt.gan.builder import CREATION_BASELINE, week_baseline
-from jira_gantt.gan.colors import BarStatus, bar_status, risk_reasons
+from jira_gantt.gan.colors import BarStatus, bar_status, flag_note, risk_reasons
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.models.jira import JiraIssue, Phase
 from jira_gantt.models.snapshot import JiraSnapshot
@@ -44,16 +44,18 @@ class StatusSummary:
     pulled_in: list[tuple[str, str, str, str, int]] = field(default_factory=list)
     blocked: list[tuple[str, str, str]] = field(default_factory=list)
     suspended: list[tuple[str, str]] = field(default_factory=list)
+    flagged: list[tuple[str, str, str]] = field(default_factory=list)  # key, name, flag note line
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)
     upcoming: list[tuple[str, str, str]] = field(default_factory=list)
 
 
 @dataclass
 class Attention:
-    """What to check in a version: blocked or late issues and issues at risk, with the reasons."""
+    """What to check in a version: blocked or late issues, flagged issues and issues at risk, with the reasons."""
 
     red: list[tuple[str, str, str]] = field(default_factory=list)  # status, key, name
     at_risk: list[tuple[str, str, list[str]]] = field(default_factory=list)  # key, name, reasons
+    flagged: list[tuple[str, str, str]] = field(default_factory=list)  # key, name, flag note line
 
 
 @dataclass(frozen=True)
@@ -126,6 +128,8 @@ def _collect(
         status, reasons = _check(gan, task, issue, issues, today, calendar)
         if status in (BarStatus.BLOCKED, BarStatus.LATE):
             summary.blocked.append((status.value, key, task.name))
+        if line := flag_note(issue):
+            summary.flagged.append((key, task.name, line))
         if issue.current_phase is Phase.SUSPENDED:
             since = issue.suspensions[-1].start.isoformat() if issue.suspensions else ""
             summary.suspended.append((key, f"{task.name} (since {since})" if since else task.name))
@@ -152,6 +156,8 @@ def attention(version: VersionFiles, today: date) -> Attention:
         status, reasons = _check(gan, task, issue, issues, today, calendar)
         if status in (BarStatus.BLOCKED, BarStatus.LATE):
             found.red.append((status.value, key, task.name))
+        if line := flag_note(issue):
+            found.flagged.append((key, task.name, line))
         if reasons:
             found.at_risk.append((key, task.name, reasons))
     found.red.sort(key=lambda row: row[0] != BarStatus.BLOCKED.value)  # blocked first, then late

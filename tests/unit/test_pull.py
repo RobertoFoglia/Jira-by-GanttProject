@@ -7,11 +7,14 @@ from lxml import etree
 
 from jira_gantt.config import Settings
 from jira_gantt.gan import validate
+from jira_gantt.gan.colors import BarStatus
 from jira_gantt.gan.reader import GanFile, read_gan
 from jira_gantt.jira.client import JiraClient
 from jira_gantt.services.pull import UnexportedChangesError, pull_stream
 from jira_gantt.services.streams import StreamStore
+from jira_gantt.services.targets import resolve_targets
 from jira_gantt.services.versions import list_versions, rollback
+from jira_gantt.services.view import gantt_view
 from tests.conftest import NOW, FakeJira, raw_issue
 
 LATER = datetime(2026, 10, 29, 9, 0, tzinfo=NOW.tzinfo)  # a week later, Thursday
@@ -206,8 +209,13 @@ def test_flag_appears_in_the_note_and_disappears_when_removed(
     note = task(gan, "FD-3").findtext("notes") or ""
     assert note.startswith("Customer call on Monday")
     assert "Flagged (Impedimento) since 2026-10-27: Storage not available" in note
-    assert task(gan, "FD-3").get("color") == "#E53935"  # red: blocked
     assert flagged.summary.flags_added[0][0] == "FD-3"
+    assert [key for key, _, _ in flagged.summary.flagged] == ["FD-3"]
+    assert (BarStatus.BLOCKED.value, "FD-3") not in [(st, key) for st, key, _ in flagged.summary.red]  # not blocked
+    assert "## Flagged (1)" in store.latest("digital-signature").report.read_text(encoding="utf-8")
+    [target] = resolve_targets(store, ["digital-signature"])
+    view = {t.key: t for t in gantt_view(target, LATER.date()).tasks}
+    assert view["FD-3"].flag.startswith("Flagged (Impedimento)") and view["FD-3"].name == "Signed contracts archive"
 
     stream_example.issues.remove(stream_example.by_key()["FD-3"])
     stream_example.add(fd3)
@@ -215,7 +223,9 @@ def test_flag_appears_in_the_note_and_disappears_when_removed(
     note = task(read_gan(store.latest("digital-signature").gan), "FD-3").findtext("notes") or ""
     assert "Flagged" not in note
     assert note.startswith("Customer call on Monday")
-    assert removed.summary.flags_removed == ["FD-3"]
+    assert removed.summary.flags_removed == ["FD-3"] and removed.summary.flagged == []
+    view = {t.key: t for t in gantt_view(target, LATER.date()).tasks}
+    assert view["FD-3"].flag == ""  # the red flag before the name goes away with the flag
 
 
 def test_suspension_becomes_segments_with_stable_ids(
