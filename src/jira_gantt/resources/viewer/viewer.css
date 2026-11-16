@@ -66,8 +66,6 @@ button, select, input { font: inherit; color: inherit; }
   border: 1px solid var(--line-strong); background: var(--raised); cursor: pointer; white-space: nowrap;
   transition: background .12s, border-color .12s; }
 .btn:hover { background: var(--hover); }
-.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
-.btn.primary:hover { background: var(--accent-hover); }
 .btn:disabled { opacity: .6; cursor: progress; }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: 6px; overflow: hidden; }
 .seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
@@ -78,6 +76,22 @@ button, select, input { font: inherit; color: inherit; }
 .seg button.filter-btn { background: color-mix(in srgb, var(--fill) var(--tone-mix), var(--raised)); }
 .seg button.filter-btn[aria-pressed="true"] { background: var(--fill); color: #ffffff; }
 #inProgress { --fill: #1E88E5; }
+/* OPEN, PULL and PUSH, attached: PULL light blue and PUSH red, tinted as the table rows, a little stronger on hover */
+.seg.actions button { font-weight: 600; }
+.seg.actions button:hover:not(:disabled) { background: var(--hover); }
+.seg.actions #pull, .seg.actions #push { background: color-mix(in srgb, var(--fill) var(--tone-mix), var(--raised)); }
+.seg.actions #pull:hover:not(:disabled), .seg.actions #push:hover:not(:disabled) { background: color-mix(in srgb, var(--fill) calc(var(--tone-mix) * 2), var(--raised)); }
+.seg.actions button:disabled { cursor: progress; opacity: .7; }
+#pull { --fill: #039BE5; }
+#push { --fill: #E53935; }
+.menu .item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 5px 8px; border: none; border-radius: 5px;
+  background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.menu button.item:hover { background: var(--hover); }
+.menu .item.done { color: var(--muted); cursor: default; }
+.tab.global { border-left: 1px solid var(--line-strong); }
+.tab-close { display: inline-flex; align-items: center; justify-content: center; width: 18px; height: 18px;
+  margin: 0 -4px 0 -2px; border-radius: 4px; color: var(--faint); font-size: 15px; line-height: 1; }
+.tab-close:hover { background: var(--hover); color: var(--text); }
 #underReview { --fill: #8E24AA; }
 #criticalOnly { --fill: var(--critical); }
 #criticalOnly[aria-pressed="true"] { color: var(--bg); }
@@ -92,6 +106,15 @@ button, select, input { font: inherit; color: inherit; }
 .menu label { display: flex; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 5px; cursor: pointer;
   white-space: nowrap; }
 .menu label:hover { background: var(--hover); }
+.menu details.tree + details.tree { border-top: 1px solid var(--line); margin-top: 2px; padding-top: 2px; }
+.menu details.tree summary { display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 5px;
+  font-weight: 600; cursor: pointer; list-style: none; }
+.menu details.tree summary::-webkit-details-marker { display: none; }
+.menu details.tree summary::before { content: "▸"; color: var(--faint); width: 10px; transition: transform .12s; }
+.menu details.tree[open] summary::before { transform: rotate(90deg); }
+.menu details.tree summary:hover { background: var(--hover); }
+.menu details.tree .tree-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu details.tree .tree-items { padding-left: 16px; }
 .menu .hint { color: var(--faint); padding: 6px 8px 2px; font-size: 12px; }
 .legend { display: flex; gap: 12px; color: var(--muted); white-space: nowrap; }
 .legend i { display: inline-block; width: 16px; height: 4px; border-radius: 2px; vertical-align: middle; margin-right: 5px; }

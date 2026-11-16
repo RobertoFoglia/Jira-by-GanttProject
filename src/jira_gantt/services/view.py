@@ -87,6 +87,7 @@ class ViewTask(BaseModel):
     test: ViewTest | None = None  # an issue in review: development, wait for the test, test
     kind: str = ""  # Jira issue type, for its icon: epic, story, task, subtask, bug; "" without an issue
     type_name: str = ""  # the type as Jira names it ("Storia", "Bug"…)
+    stream: str = ""  # in the global view (`services/global_view.py`): the name of the stream of the task
     values: dict[str, str]  # column id → text shown
 
 
@@ -100,6 +101,8 @@ class ViewDependency(BaseModel):
 class ViewBaseline(BaseModel):
     name: str
     tasks: dict[int, tuple[date, date]]  # task id → (start, exclusive end)
+    stream: str = ""  # in the global view: the stream the baseline belongs to
+    key: str = ""  # in the global view: unique among the baselines of every stream ("" = the name)
 
 
 class ViewHoliday(BaseModel):
@@ -471,6 +474,11 @@ def _load(assignments: list[ViewAssignment], tasks: dict[int, GanTask], calendar
                 per_day[day] = per_day.get(day, 0.0) + assignment.load
                 counted += 1
             day += timedelta(days=1)
+    return load_segments(per_day)
+
+
+def load_segments(per_day: dict[date, float]) -> list[ViewLoad]:
+    """The load per day as segments of consecutive days with the same load."""
     segments: list[ViewLoad] = []
     for day in sorted(per_day):
         last = segments[-1] if segments else None

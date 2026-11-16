@@ -52,6 +52,7 @@ uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signat
 uv run jira-gantt open                            # every stream, each in its own GanttProject instance (macOS)
 uv run jira-gantt open digital-signature streams/digital-signature/history/digital-signature-v002-2026-10-29.gan
 uv run jira-gantt view                            # every stream in the browser, one tab each (http://127.0.0.1:8765)
+                                                  # plus "All streams": every tab together, with all the resources
 # Ctrl+C in the same terminal stops the viewer; `pkill -f "jira-gantt view"` stops one left running elsewhere
 ```
 

@@ -3,6 +3,7 @@
 Skipped where Chrome is not installed. The server is the real one, with the fake Jira behind the PULL button.
 """
 
+import itertools
 import re
 from collections.abc import Iterator
 
@@ -10,9 +11,12 @@ import pytest
 from lxml import etree
 from playwright.sync_api import Browser, ConsoleMessage, Error, Page, expect, sync_playwright
 
+from jira_gantt.config import Settings
+from jira_gantt.jira.client import JiraClient
 from jira_gantt.services.streams import StreamStore
 from jira_gantt.services.targets import Target
 from jira_gantt.viewer.server import Viewer
+from tests.integration.test_viewer import second_stream
 from tests.unit.test_pull import edit_by_hand
 from tests.unit.test_view import overload
 
@@ -510,3 +514,95 @@ def test_type_icons_before_the_names_and_status_colors_on_parent_bars(page: Page
     epic_id = row("FD-1").get_attribute("data-id")
     epic = page.locator(f"#chartSvg .bar[data-id='{epic_id}'] .fill").first.get_attribute("fill") or ""
     assert epic.upper() in {"#1E88E5", "#FB8C00", "#E53935", "#9E9E9E", "#8E24AA"}  # its status color, not neutral
+
+
+def test_the_global_tab_shows_every_stream_with_sub_tasks_collapsed(page: Page) -> None:
+    tabs = page.locator("#tabs .tab")
+    expect(tabs).to_have_count(3)
+    expect(tabs.last).to_contain_text("All streams")
+    tabs.last.click()
+    expect(page.locator("#tableBody .trow .type-icon[aria-label='Stream']")).to_have_count(2)
+    names = page.locator("#tableBody .trow .td.name .label").all_text_contents()
+    assert names.count("Digital signature") == 4 and "Contract signing" in names  # each stream and its epic FD-1
+    assert "Signing service" not in names  # FD-21, a sub-task of FD-2: collapsed
+    expect(page.locator("#chartSvg .bar")).to_have_count(page.locator("#tableBody .trow").count())
+    expect(page.locator("#status")).to_contain_text("2 streams")
+    expect(page.locator("#edit")).to_be_disabled()
+    expect(page.locator("#push")).to_have_count(0)
+
+
+def test_the_global_resources_sum_the_load_of_every_stream(page: Page, store: StreamStore) -> None:
+    overload(store)
+    page.locator("#tabs .tab").last.click()
+    page.click("[data-mode='resources']")
+    anna = page.locator("#tableBody .trow", has_text="Anna Verdi")
+    expect(anna).to_contain_text("400%")  # 200% on Monday, in both tabs (the same file twice)
+
+
+def test_open_adds_a_stream_and_the_global_view_follows(page: Page, client: JiraClient, settings: Settings) -> None:
+    second_stream(client, settings)
+    page.click("#openButton")
+    item = page.locator("#openMenu [data-slug='archive-migration']")
+    expect(item).to_contain_text("Archive migration")
+    expect(page.locator("#openMenu .item.done")).to_contain_text("Digital signature")
+    item.click()
+    tabs = page.locator("#tabs .tab")
+    expect(tabs).to_have_count(4)
+    expect(page.locator("#tab-2")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#tab-2")).to_contain_text("Archive migration")
+    expect(tabs.last).to_contain_text("All streams")
+    tabs.last.click()
+    expect(page.locator("#status")).to_contain_text("3 streams")
+
+
+def test_open_pull_and_push_are_attached_and_tinted(page: Page) -> None:
+    group = page.locator(".seg.actions button")
+    expect(group).to_have_text(["Open", "PULL", "PUSH"])
+    pull, push = page.locator("#pull"), page.locator("#push")
+    colors = [b.evaluate("(b) => getComputedStyle(b).backgroundColor") for b in (pull, push)]
+    # light blue and red, tinted: never the full colors
+    assert colors[0] != colors[1] and not {"rgb(3, 155, 229)", "rgb(229, 57, 53)"} & set(colors)
+    boxes = [b.bounding_box() for b in (page.locator("#openButton"), pull, push)]
+    assert all(abs(a["x"] + a["width"] - b["x"]) < 2 for a, b in itertools.pairwise(boxes))  # attached
+
+
+def test_pull_on_the_global_tab_pulls_every_stream(page: Page) -> None:
+    page.locator("#tabs .tab").last.click()
+    page.click("#pull")
+    expect(page.locator("#outcome h2")).to_have_text("Pull of 1 stream: 1 done", timeout=10000)
+    expect(page.locator("#outcome .console")).to_contain_text("=== digital-signature ===")
+    expect(page.locator("#tab-0 .version")).to_have_text("v002")
+
+
+def test_the_x_closes_a_stream_tab_but_never_all_streams(page: Page) -> None:
+    tabs = page.locator("#tabs .tab")
+    expect(page.locator("#tabs .tab.global .tab-close")).to_have_count(0)
+    expect(page.locator("#tab-0 .tab-close")).to_have_count(1)
+    page.click("#tab-0 .tab-close")
+    expect(tabs).to_have_count(2)
+    expect(page.locator("#tab-1")).to_have_attribute("aria-selected", "true")
+    expect(page.locator("#tabs .tab-close")).to_have_count(0)  # the last stream stays
+    page.click("#openButton")
+    page.locator("#openMenu [data-slug='digital-signature']").click()
+    expect(tabs).to_have_count(3)
+    expect(page.locator("#tab-0")).to_have_attribute("aria-selected", "true")
+
+
+def test_the_global_baselines_are_a_tree_chosen_stream_by_stream(page: Page) -> None:
+    page.locator("#tabs .tab").last.click()
+    page.click("#baselinesButton")
+    branches = page.locator("#baselinesMenu details.tree")
+    expect(branches).to_have_count(2)  # one per stream, each with its own baselines
+    expect(branches.first.locator("summary")).to_contain_text("Digital signature")
+    expect(branches.first.locator("summary .meta")).to_have_text("1/2")  # the latest weekly one of each stream
+    expect(page.locator("#baselinesButton .meta")).to_have_text("2/4")
+    rows = page.locator("#tableBody .trow").count()
+    expect(page.locator("#chartSvg rect.baseline")).to_have_count(rows)  # one lane, its stream's, under each bar
+    branches.nth(1).locator("input").first.check()  # "Stream created" of the second stream only
+    expect(page.locator("#baselinesMenu details.tree").nth(1).locator("summary .meta")).to_have_text("2/2")
+    expect(page.locator("#baselinesMenu details.tree").first.locator("summary .meta")).to_have_text("1/2")
+    second = page.locator("#tableBody .trow").count() // 2
+    assert page.locator("#chartSvg rect.baseline").count() == rows + second
+    page.locator("#baselinesMenu details.tree").first.locator("summary").click()  # closed, and it stays closed
+    page.locator("#baselinesMenu details.tree").nth(1).locator("input").first.uncheck()
+    expect(page.locator("#baselinesMenu details.tree").first).not_to_have_attribute("open", "")

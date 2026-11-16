@@ -1,7 +1,7 @@
 // Entry point: tabs, loading, render, status bar, live updates from the server.
 
 import { $, esc, store } from "./util.js";
-import { REVIEW_PHASE, columnsOf, criticalOnly, defaultBaselines, modeOf, openTasks, perFile, reviewOnly, setPerFile, state } from "./state.js";
+import { GLOBAL, GLOBAL_TAB, REVIEW_PHASE, TOKEN, activeTab, baselineKey, chosenBaselines, columnsOf, criticalOnly, defaultCollapsed, modeOf, openTasks, perFile, reviewOnly, setPerFile, state, tabIndex } from "./state.js";
 import { renderToolbar, toggleCriticalOnly, toggleOpenOnly, toggleReviewOnly } from "./toolbar.js";
 import { renderTable } from "./table.js";
 import { renderChart, scrollToToday } from "./chart.js";
@@ -33,8 +33,15 @@ async function getJSON(url) {
 }
 
 export async function loadTabs() {
-  state.tabs = await getJSON("/api/gantts");
+  const streams = await getJSON("/api/gantts");
+  state.tabs = streams.length ? [...streams, GLOBAL_TAB] : [];  // the global tab last
   renderTabs();
+}
+
+/** A file changed or a stream was added: the global view is out of date, reloaded when shown. */
+export function staleGlobal() {
+  if (state.active === GLOBAL) return loadView(GLOBAL);
+  if (state.views[GLOBAL]) { delete state.views[GLOBAL]; state.updated.add(GLOBAL); renderTabs(); }
 }
 
 export async function loadView(index, attempt = 0) {
@@ -59,28 +66,58 @@ export function showState(html) {
 
 // -- tabs -------------------------------------------------------------------------------------------------
 export function renderTabs() {
+  const closable = state.tabs.filter((tab) => !tab.global).length > 1;  // the last stream stays, All streams always
   $("tabs").innerHTML = state.tabs.map((tab) => {
     const view = state.views[tab.index];
     const selected = tab.index === state.active;
-    return `<button class="tab${state.updated.has(tab.index) ? " updated" : ""}" role="tab" id="tab-${tab.index}"
+    const name = view?.title || tab.slug || tab.label;
+    return `<button class="tab${state.updated.has(tab.index) ? " updated" : ""}${tab.global ? " global" : ""}" role="tab" id="tab-${tab.index}"
       aria-selected="${selected}" tabindex="${selected ? 0 : -1}" data-index="${tab.index}" title="${esc(tab.file)}">
-      <span>${esc(view?.title || tab.slug || tab.label)}</span><span class="version">${esc(tab.version)}</span>
-      <span class="dot" aria-label="updated"></span></button>`;
+      <span>${esc(name)}</span><span class="version">${esc(tab.version)}</span>
+      <span class="dot" aria-label="updated"></span>${closable && !tab.global
+        ? `<span class="tab-close" role="button" aria-label="Close ${esc(name)}" title="Close this tab (Delete): Open shows it again">×</span>` : ""}</button>`;
   }).join("");
-  for (const button of $("tabs").querySelectorAll(".tab")) button.onclick = () => select(Number(button.dataset.index));
+  for (const button of $("tabs").querySelectorAll(".tab")) button.onclick = () => select(tabIndex(button.dataset.index));
+  for (const close of $("tabs").querySelectorAll(".tab-close")) {
+    close.onclick = (event) => { event.stopPropagation(); closeTab(tabIndex(close.parentElement.dataset.index)); };
+  }
   const view = state.views[state.active];
-  document.title = view ? `${view.title} ${view.version} — Gantt viewer` : "Gantt viewer";
+  document.title = view ? `${view.title}${view.version ? " " + view.version : ""} — Gantt viewer` : "Gantt viewer";
 }
 
 $("tabs").addEventListener("keydown", (event) => {
+  if (event.key === "Delete" && event.target.querySelector?.(".tab-close")) { event.preventDefault(); closeTab(tabIndex(event.target.dataset.index)); return; }
   if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
   event.preventDefault();
-  const n = state.tabs.length;
-  const next = event.key === "Home" ? 0 : event.key === "End" ? n - 1
-    : (state.active + (event.key === "ArrowRight" ? 1 : -1) + n) % n;
+  const n = state.tabs.length, at = state.tabs.indexOf(activeTab());
+  const next = state.tabs[event.key === "Home" ? 0 : event.key === "End" ? n - 1
+    : (at + (event.key === "ArrowRight" ? 1 : -1) + n) % n].index;
   select(next);
   $(`tab-${next}`)?.focus();
 });
+
+/** Closes a stream tab (never All streams, nor the last stream): the page moves to the tab before it. */
+export async function closeTab(index) {
+  const at = state.tabs.findIndex((tab) => tab.index === index);
+  const response = await fetch(`/api/gantts/${index}/close`, {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Viewer-Token": TOKEN }, body: "{}",
+  });
+  if (!response.ok) {
+    const data = await response.json().catch(() => ({ error: response.statusText }));
+    const flash = $("flash");
+    if (flash) { flash.className = "bad"; flash.textContent = `Tab not closed: ${data.error}`; }
+    return;
+  }
+  forget(index);
+  await loadTabs();
+  if (!activeTab()) select(state.tabs[Math.max(at - 1, 0)].index);
+  staleGlobal();
+}
+
+function forget(index) {
+  delete state.views[index];
+  state.updated.delete(index);
+}
 
 export function select(index) {
   if (index === state.active && state.views[index]) return;
@@ -104,7 +141,8 @@ export function render({ keepScroll = true, reopen = null } = {}) {
   if (!view) return;
   if (keepScroll) saveScroll();
   renderTabs();
-  const open = reopen || document.querySelector(".menu.open")?.id?.replace(/Menu$/, "");  // a redraw keeps it open
+  let open = reopen || document.querySelector(".menu.open")?.id?.replace(/Menu$/, "");  // a redraw keeps it open
+  if (open === "open") open = null;  // the streams are read when the menu opens
   renderToolbar(view);
   if (open && $(`${open}Menu`)) { $(`${open}Menu`).classList.add("open"); $(`${open}Button`).setAttribute("aria-expanded", "true"); }
 
@@ -129,12 +167,12 @@ function renderTasks(view) {
   const parsed = Object.fromEntries(columns.map((c) => [c.id, parseFilter(c.kind, filters[c.id])]));
   const review = reviewOnly(), critical = criticalOnly();
   const filtering = review || critical || Object.values(parsed).some((f) => f && f.test);
-  const collapsed = new Set(perFile(view, "collapsed", []));
+  const collapsed = new Set(perFile(view, "collapsed", defaultCollapsed(view)));
   const tasks = openTasks(view.tasks);  // parents come before their children: a hidden parent hides them
   const ordered = orderTree(tasks, sort, kinds);
   const keep = review || critical ? (row) => (!review || row.phase === REVIEW_PHASE) && (!critical || (row.critical && !row.summary)) : null;
   const items = filtering ? filterTree(ordered, parsed, keep) : collapseTree(ordered, collapsed).map((row) => ({ row, context: false }));
-  const chosen = perFile(view, "baselines", defaultBaselines(view)).map((n) => view.baselines.find((b) => b.name === n)).filter(Boolean);
+  const chosen = chosenBaselines(view).map((key) => view.baselines.find((b) => baselineKey(b) === key));
   renderTable(items, {
     view, columns, nameColumn: "tpd3", keyColumn: "tpc0", collapsed, filtering, sort, filters, keys: { widths: "widths" },
     empty: review && critical ? "No critical ticket in review." : review ? "No ticket in review." : critical ? "No critical task: no open task, or every one has float." : null,
@@ -172,7 +210,7 @@ function renderStatus(view, counts) {
     (counts.critical ? '<button class="link" id="showAllCritical" title="Turn off Critical (C)">Show all, not only critical</button>' : "") +
     (counts.filtering && !counts.review && !counts.critical ? '<button class="link" id="clearFilters">Clear filters</button>' : "") +
     (counts.sorting ? '<button class="link" id="clearSort">Clear sorting</button>' : "") +
-    (view.schedule && !resources ? `<span class="schedule" title="Schedule index of the stream: % complete over % expected today by the baseline (1 on plan, below 1 late)">${esc(view.schedule)}</span>` : "") +
+    (view.schedule && !resources ? `<span class="schedule" title="${activeTab()?.global ? "Streams in this view: the SPI of each is in the tooltip of its name" : "Schedule index of the stream: % complete over % expected today by the baseline (1 on plan, below 1 late)"}">${esc(view.schedule)}</span>` : "") +
     (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
     `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
     `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>C</kbd> critical · <kbd>E</kbd> edit</span>`;
@@ -192,6 +230,12 @@ function listen() {
   events.addEventListener("change", async (event) => {
     const { index } = JSON.parse(event.data);
     await loadTabs();
+    staleGlobal();
+    if (!state.tabs.some((tab) => tab.index === index)) {  // closed, here or in another page
+      forget(index);
+      if (!activeTab()) select(state.tabs[0].index);
+      return;
+    }
     if (index === state.active) {
       await loadView(index);
       const flash = $("flash");

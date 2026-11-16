@@ -5,9 +5,14 @@ import urllib.error
 import urllib.request
 from typing import Any
 
+from jira_gantt.config import Settings
+from jira_gantt.jira.client import JiraClient
+from jira_gantt.models.stream import Perimeter
+from jira_gantt.services.create_stream import CreateStreamRequest, create_stream
 from jira_gantt.services.streams import StreamStore
 from jira_gantt.services.targets import Target
 from jira_gantt.viewer.server import Viewer
+from tests.conftest import NOW
 from tests.unit.test_pull import edit_by_hand
 
 
@@ -158,3 +163,56 @@ def test_columns_of_an_older_version_are_not_saved(viewer: Viewer, store: Stream
     data = {"revision": loaded, "columns": [{"id": "tpd3", "width": 300}]}
     status, answer = call(viewer, "/api/gantts/1/columns", data=data, **{"X-Viewer-Token": viewer.token})
     assert status == 400 and "never changed" in answer["error"]
+
+
+def second_stream(client: JiraClient, settings: Settings) -> None:
+    """Another stream in the same folder, not open in the viewer."""
+    request = CreateStreamRequest(name="Archive migration", perimeter=Perimeter(tickets=["FD-1"]))
+    create_stream(request, client=client, settings=settings, now=NOW)
+
+
+def test_the_global_tab_shows_every_tab(viewer: Viewer) -> None:
+    status, view = call(viewer, "/api/gantts/all")
+    assert status == 200 and view["title"] == "All streams" and view["schedule"] == "2 streams"
+    assert [t["name"] for t in view["tasks"] if t["kind"] == "stream"] == ["Digital signature", "Digital signature"]
+
+
+def test_open_adds_a_stream_as_a_new_tab(viewer: Viewer, client: JiraClient, settings: Settings) -> None:
+    second_stream(client, settings)
+    token = {"X-Viewer-Token": viewer.token}
+    status, streams = call(viewer, "/api/streams")
+    assert [(s["slug"], s["name"], s["version"], s["open"]) for s in streams] == [
+        ("archive-migration", "Archive migration", "v001", False),
+        ("digital-signature", "Digital signature", "v001", True),
+    ]
+    assert call(viewer, "/api/open", data={"slug": "archive-migration"})[0] == 403  # no token
+    request = urllib.request.Request(f"http://127.0.0.1:{viewer.port}/api/events")
+    with urllib.request.urlopen(request, timeout=10) as events:  # noqa: S310 - local test server
+        assert events.readline() == b": connected\n"
+        events.readline()
+        status, answer = call(viewer, "/api/open", data={"slug": "archive-migration"}, **token)
+        assert (status, answer) == (200, {"index": 2})
+        lines = [events.readline() for _ in range(2)]
+    assert lines[0] == b"event: change\n" and json.loads(lines[1].removeprefix(b"data: "))["index"] == 2
+    assert [t["slug"] for t in call(viewer, "/api/gantts")[1]][-1] == "archive-migration"
+    assert call(viewer, "/api/gantts/2")[1]["title"] == "Archive migration"
+    assert call(viewer, "/api/gantts/all")[1]["schedule"] == "3 streams"
+    assert call(viewer, "/api/streams")[1][0]["open"] is True
+    status, again = call(viewer, "/api/open", data={"slug": "archive-migration"}, **token)
+    assert (status, again["index"]) == (409, 2)
+    assert call(viewer, "/api/open", data={"slug": "missing"}, **token)[0] == 404
+    assert call(viewer, "/api/open", data={"slug": "../x.gan"}, **token)[0] == 400
+
+
+def test_close_hides_a_tab_and_open_shows_it_again(viewer: Viewer) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    assert call(viewer, "/api/gantts/0/close", data={})[0] == 403  # no token
+    assert call(viewer, "/api/gantts/0/close", data={}, **token) == (200, {"closed": 0})
+    assert [t["index"] for t in call(viewer, "/api/gantts")[1]] == [1]  # the others keep their index
+    assert call(viewer, "/api/gantts/0")[0] == 404
+    assert call(viewer, "/api/gantts/all")[1]["schedule"] == "1 stream"
+    assert call(viewer, "/api/streams")[1][0]["open"] is False
+    status, answer = call(viewer, "/api/gantts/1/close", data={}, **token)
+    assert (status, answer["error"]) == (409, "the last tab stays open")
+    assert call(viewer, "/api/open", data={"slug": "digital-signature"}, **token) == (200, {"index": 0})
+    assert [t["index"] for t in call(viewer, "/api/gantts")[1]] == [0, 1]

@@ -22,6 +22,14 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
   below the expected one; the reason goes into the note.
 - **Testing phase** on the bar of an issue in review: "Test planned on" and "Test days" columns (filled by hand); the
   bar ends with the test, the push does not count the wait as work, the viewer draws development, wait and test.
+- **Viewer: All streams tab** (`services/global_view.py`), the last tab: every stream of the page in one Gantt, one
+  row per stream with its tasks below (sub-tasks collapsed at first), the baselines chosen stream by stream from a
+  tree (each bar compared with those of its stream), and every resource
+  with the load summed over the streams; PULL there pulls every stream, one after the other.
+- **Viewer: Open button** listing the streams of the streams folder: one opens as a new tab and joins All streams.
+  Open, PULL (light blue) and PUSH (red) are attached, tinted as the table rows.
+- **Viewer: × on the stream tabs** (or Delete) to close one; never All streams nor the last stream; Open shows it
+  again.
 
 - **People as resources**: creation and pull add as GanttProject resources everyone assignable in the Jira
   projects of the stream (active users, display name and username only); resources are never removed.

@@ -1,7 +1,7 @@
 // The timeline: header, weekends and holidays, bars with Jira ID and % complete, baselines, dependencies.
 
 import { $, DAY, addDays, cssVar, esc, isoWeek, luminance, textWidth, utc } from "./util.js";
-import { ZOOMS, barText, state } from "./state.js";
+import { ZOOMS, barText, baselinesOf, state } from "./state.js";
 import { bindRows } from "./interact.js";
 
 export function dayWidth(view) {
@@ -85,7 +85,7 @@ export function renderChart(view, tasks, chosen, describe, context = new Set()) 
   const defs = [];
   tasks.forEach((task, i) => {
     const y = i * rowHeight, left = x(task.start), right = Math.max(x(task.end), left + 3), w = right - left;
-    chosen.forEach((baseline, b) => {
+    baselinesOf(task, chosen).forEach((baseline, b) => {  // in the global view, the lanes of its stream
       const span = baseline.tasks[task.id];
       if (!span) return;
       const tone = utc(task.end) > utc(span[1]) ? "--later" : utc(task.end) < utc(span[1]) ? "--earlier" : "--same";
@@ -172,9 +172,11 @@ export function scrollToToday() {
 export function describeTask(chosen) {
   return (task) => {
     let html = `<b>${esc(task.key ? task.key + " — " : "")}${esc(task.name)}</b>\n${task.start} → ${task.last} · ${task.duration} working days · ${task.complete}% complete`;
+    if (task.stream && task.kind !== "stream") html += `\nStream: ${esc(task.stream)}`;
+    if (task.kind === "stream" && task.schedule) html += `\n${esc(task.schedule)}`;
     if (task.status) html += `\nStatus: ${esc(task.status)}`;
     if (task.assignee) html += `\nAssignee: ${esc(task.assignee)}`;
-    for (const baseline of chosen) {
+    for (const baseline of baselinesOf(task, chosen)) {
       const span = baseline.tasks[task.id];
       if (!span) continue;
       const delta = Math.round((utc(task.end) - utc(span[1])) / DAY);

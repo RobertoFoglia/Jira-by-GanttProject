@@ -34,7 +34,7 @@ export function resourceRows(view, onlyAllocated) {
       rows.push({
         id: `a:${resource.id}:${task.id}`, parent: id, level: 1, summary: false, name: task.name, task, assignment,
         start: task.start, end: task.end,
-        values: { r_name: `${task.key ? task.key + " " : ""}${task.name}`, r_tasks: "", r_peak: percent(assignment.load) },
+        values: { r_name: `${task.stream ? task.stream + " · " : ""}${task.key ? task.key + " " : ""}${task.name}`, r_tasks: "", r_peak: percent(assignment.load) },
       });
     }
   }
@@ -110,7 +110,7 @@ function describe(view) {
   const tasks = new Map(view.tasks.map((task) => [task.id, task]));
   return (row, element) => {
     if (row.task) {
-      return `<b>${esc(row.task.key ? row.task.key + " — " : "")}${esc(row.task.name)}</b>\n${row.task.start} → ${row.task.last} · ${row.task.duration} working days\nLoad: ${percent(row.assignment.load)}${row.assignment.responsible ? " · responsible" : ""}`;
+      return `<b>${esc(row.task.key ? row.task.key + " — " : "")}${esc(row.task.name)}</b>${row.task.stream ? `\nStream: ${esc(row.task.stream)}` : ""}\n${row.task.start} → ${row.task.last} · ${row.task.duration} working days\nLoad: ${percent(row.assignment.load)}${row.assignment.responsible ? " · responsible" : ""}`;
     }
     const resource = row.resource;
     if (element?.dataset?.percent) {

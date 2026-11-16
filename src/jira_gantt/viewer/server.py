@@ -11,6 +11,10 @@
   (`POST /api/gantts/<i>/edit`) opens the file in a new GanttProject instance, never an older version, and asks first
   only if a running instance already has it open. Every POST
   needs the session token of the page and a local Host/Origin, so another web page cannot trigger it.
+- The global tab (`GET /api/gantts/all`) shows every tab together (`services/global_view.py`). The OPEN button lists
+  the streams (`GET /api/streams`) and adds one as a new tab (`POST /api/open`, `{"slug"}`); the × of a tab closes
+  it (`POST /api/gantts/<i>/close`, never the last one). A closed tab keeps its index, so the others never move, and
+  Open shows it again. The pages are told through the live events, as for a change.
 """
 
 import json
@@ -33,6 +37,7 @@ from jira_gantt.config import ConfigError
 from jira_gantt.gan import GanValidationError
 from jira_gantt.jira.errors import JiraError
 from jira_gantt.models.workflow import Workflow
+from jira_gantt.services.global_view import global_view
 from jira_gantt.services.pull import UnexportedChangesError
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.table_layout import StaleFileError, save_columns
@@ -100,6 +105,7 @@ class Viewer:
         self.interval = interval
         self.token = secrets.token_urlsafe(24)
         self.revisions = [revision(target) for target in self.targets]
+        self.closed: set[int] = set()  # tabs closed in the page: their index stays, nothing is watched
         self.changed = threading.Condition()
         self.stopped = threading.Event()
         self.busy = threading.Lock()  # one pull or push at a time
@@ -124,13 +130,46 @@ class Viewer:
         except (StreamError, OSError, ValueError):
             return None
 
+    def add(self, target: Target) -> int:
+        """A new tab, at the end: the waiting pages are told at once."""
+        with self.changed:
+            self.revisions.append(revision(target))
+            self.targets.append(target)
+            self.changed.notify_all()
+            return len(self.targets) - 1
+
+    def shown(self) -> list[int]:
+        return [i for i in range(len(self.targets)) if i not in self.closed]
+
+    def close(self, index: int) -> None:
+        with self.changed:
+            self.closed.add(index)
+            self.previews.pop(index, None)
+            self.revisions[index] = ""  # a change: the pages reload their tabs
+            self.changed.notify_all()
+
+    def reopen(self, index: int) -> None:
+        with self.changed:
+            self.closed.discard(index)
+            self.revisions[index] = revision(self.targets[index])
+            self.changed.notify_all()
+
     def watch(self) -> None:
         """Until stopped: a revision that changed and then stayed the same for one tick (a save completed) is
         published to the waiting pages."""
         seen = list(self.revisions)
         while not self.stopped.wait(self.interval):
-            now = [revision(target) for target in self.targets]
-            stable = [i for i, value in enumerate(now) if value == seen[i] and value and value != self.revisions[i]]
+            now = [revision(target) for target in list(self.targets)]
+            seen += [""] * (len(now) - len(seen))  # a tab added in the meantime
+            stable = [
+                i
+                for i, value in enumerate(now)
+                if value == seen[i]
+                and value
+                and i < len(self.revisions)
+                and value != self.revisions[i]
+                and i not in self.closed
+            ]
             seen = now
             if stable:
                 with self.changed:
@@ -208,7 +247,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             return self.headers.get("Host", "") in allowed
 
         def _index(self, text: str) -> int | None:
-            return int(text) if text.isdigit() and int(text) < len(viewer.targets) else None
+            index = int(text) if text.isdigit() else -1
+            return index if 0 <= index < len(viewer.targets) and index not in viewer.closed else None
 
         # -- answers -----------------------------------------------------------------------------------------
 
@@ -235,9 +275,13 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             if parts == [""]:
                 return self._send(HTTPStatus.OK, _page(viewer.token), "text/html; charset=utf-8")
             if parts == ["api", "gantts"]:
-                return self._json(HTTPStatus.OK, [_tab(i, viewer.target(i)) for i in range(len(viewer.targets))])
+                return self._json(HTTPStatus.OK, [_tab(i, viewer.target(i)) for i in viewer.shown()])
             if parts == ["api", "events"]:
                 return self._events()
+            if parts == ["api", "streams"]:
+                return self._json(HTTPStatus.OK, self._streams())
+            if parts == ["api", "gantts", "all"]:
+                return self._global()
             if parts[0] == "static" and (content := _static("/".join(parts[1:]))) is not None:
                 suffix = "." + parts[-1].rsplit(".", 1)[-1]
                 return self._send(HTTPStatus.OK, content, _CONTENT_TYPES[suffix])
@@ -250,13 +294,19 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.FORBIDDEN, "missing or wrong viewer token")
             parts = self.path.strip("/").split("/")
             index = self._index(parts[2]) if len(parts) == 4 and parts[:2] == ["api", "gantts"] else None
-            if index is None or parts[3] not in ("pull", "push", "edit", "columns"):
+            opening = parts == ["api", "open"]
+            if not opening and (index is None or parts[3] not in ("pull", "push", "edit", "columns", "close")):
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             length = int(self.headers.get("Content-Length") or 0)
             try:
                 body = json.loads(self.rfile.read(length) or b"{}")
             except json.JSONDecodeError:
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid JSON")
+            if opening:
+                return self._open(str(body.get("slug", "")))
+            assert index is not None  # noqa: S101 - checked above
+            if parts[3] == "close":
+                return self._close(index)
             if parts[3] == "edit":
                 return self._edit(index, bool(body.get("again", False)))
             if parts[3] == "columns":
@@ -294,6 +344,54 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._error(HTTPStatus.BAD_GATEWAY, str(exc))
             self._json(HTTPStatus.OK, {"file": str(target.path)})
 
+        def _streams(self) -> list[dict[str, object]]:
+            """The streams with at least one version, and whether each is already a tab."""
+            shown = {viewer.targets[i].slug for i in viewer.shown()}
+            found: list[dict[str, object]] = []
+            for slug in viewer.store.slugs():
+                versions = viewer.store.versions(slug)
+                if not versions:
+                    continue
+                try:
+                    name = viewer.store.load(slug).name
+                except (StreamError, OSError, ValueError):
+                    name = slug
+                found.append({"slug": slug, "name": name, "version": versions[-1].label, "open": slug in shown})
+            return found
+
+        def _open(self, slug: str) -> None:
+            if not slug or "/" in slug or slug.endswith(".gan"):
+                return self._error(HTTPStatus.BAD_REQUEST, "a stream slug expected")
+            try:
+                target = resolve_targets(viewer.store, [slug])[0]
+            except StreamError as exc:
+                return self._error(HTTPStatus.NOT_FOUND, str(exc))
+            resolved = target.path.resolve()
+            known = next((i for i, t in enumerate(viewer.targets) if t.path.resolve() == resolved), None)
+            if known is None:
+                return self._json(HTTPStatus.OK, {"index": viewer.add(target)})
+            if known in viewer.closed:  # closed before: the same tab again
+                viewer.reopen(known)
+                return self._json(HTTPStatus.OK, {"index": known})
+            self._error(HTTPStatus.CONFLICT, f"stream '{slug}' is already open", index=known)
+
+        def _close(self, index: int) -> None:
+            if len(viewer.shown()) <= 1:
+                return self._error(HTTPStatus.CONFLICT, "the last tab stays open")
+            viewer.close(index)
+            self._json(HTTPStatus.OK, {"closed": index})
+
+        def _global(self) -> None:
+            try:
+                views = []
+                for index in viewer.shown():
+                    target = viewer.target(index)
+                    views.append(gantt_view(target, viewer.today(), viewer.workflow(target)))
+                view = global_view(views)
+            except (OSError, ValueError, etree.XMLSyntaxError) as exc:
+                return self._error(HTTPStatus.SERVICE_UNAVAILABLE, f"a file cannot be read right now: {exc}")
+            self._send(HTTPStatus.OK, view.model_dump_json().encode("utf-8"), "application/json")
+
         def _view(self, index: int) -> None:
             try:
                 target = viewer.target(index)
@@ -313,7 +411,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 self.wfile.flush()
                 while not viewer.stopped.is_set():
                     current = viewer.wait_change(known, KEEPALIVE_S)
-                    changed = [i for i, value in enumerate(current) if value != known[i]]
+                    changed = [i for i, value in enumerate(current) if i >= len(known) or value != known[i]]
                     for i in changed:
                         data = json.dumps({"index": i, "revision": current[i]})
                         self.wfile.write(f"event: change\ndata: {data}\n\n".encode())

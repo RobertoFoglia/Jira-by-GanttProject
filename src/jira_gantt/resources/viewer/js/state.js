@@ -12,14 +12,53 @@ export const state = {
 export const perFile = (view, key, fallback) => store.get(`${key}:${view.title}`, fallback);
 export const setPerFile = (view, key, value) => store.set(`${key}:${view.title}`, value);
 
+/** A baseline in the choices: its name, or in the global view its key (the same name exists in every stream). */
+export const baselineKey = (baseline) => baseline.key || baseline.name;
+
+/** The stream of a baseline in the global view ("0", "1"…, two streams may have the same name), "" otherwise. */
+export const baselineGroup = (baseline) => (baseline.key ? baseline.key.slice(0, baseline.key.indexOf(":")) : "");
+
+/** The groups of the baselines in their order: [""] outside the global view. */
+export const baselineStreams = (view) => [...new Set(view.baselines.map(baselineGroup))];
+
+/** The latest weekly baseline (otherwise the latest one) of the file, or of each stream in the global view. */
 export function defaultBaselines(view) {
-  const names = view.baselines.map((b) => b.name);
-  const weekly = names.filter((n) => n.startsWith("Week ")).slice(-1);
-  return weekly.length ? weekly : names.slice(-1);
+  return baselineStreams(view).flatMap((group) => {
+    const own = view.baselines.filter((b) => baselineGroup(b) === group);
+    const weekly = own.filter((b) => b.name.startsWith("Week ")).slice(-1);
+    return (weekly.length ? weekly : own.slice(-1)).map(baselineKey);
+  });
 }
 
+/** The baselines chosen for the file (keys), the default ones if none of those saved exists any more. */
+export function chosenBaselines(view) {
+  const saved = perFile(view, "baselines", null);
+  const keys = new Set(view.baselines.map(baselineKey));
+  const found = (saved || []).filter((key) => keys.has(key));
+  return saved === null || (saved.length && !found.length) ? defaultBaselines(view) : found;
+}
+
+/** The chosen baselines a task is compared with: in the global view those of its stream (they hold its tasks). */
+export const baselinesOf = (task, chosen) => chosen.filter((b) => !b.key || b.tasks[task.id] !== undefined);
+
+/** The index of the global tab, every stream of the page together (`services/global_view.py`): the last tab. */
+export const GLOBAL = "all";
+export const GLOBAL_TAB = {
+  index: GLOBAL, label: "All streams", slug: null, version: "", file: "Every stream of this page, with all the resources",
+  global: true, can_pull: true, can_push: false, editable: false,
+};
+export const activeTab = () => state.tabs.find((tab) => tab.index === state.active);
+export const tabIndex = (text) => (text === GLOBAL ? GLOBAL : Number(text));
+
 /** Whether the tab shows the latest version of a stream: its column layout is the one of the `.gan`. */
-export const layoutInFile = () => Boolean(state.tabs[state.active]?.editable);
+export const layoutInFile = () => Boolean(activeTab()?.editable);
+
+/** Collapsed at first in the global view: the tasks with sub-tasks, so only epics, stories and tasks show. */
+export function defaultCollapsed(view) {
+  if (!activeTab()?.global) return [];
+  const parents = new Set(view.tasks.filter((task) => task.kind === "subtask" && task.parent !== null).map((task) => task.parent));
+  return [...parents];
+}
 
 /**
  * The columns in display order with `shown` and `width`: those of the `.gan` (order, widths and visible columns of

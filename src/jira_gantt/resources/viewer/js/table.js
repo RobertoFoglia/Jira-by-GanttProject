@@ -103,6 +103,7 @@ const TYPE_ICONS = {
   task: ["#4BADE8", '<path d="m5 8.2 2 2 4-4.4" fill="none" stroke="#fff" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>'],  // check
   subtask: ["#4BADE8", '<rect x="4.5" y="4.5" width="4" height="4" fill="none" stroke="#fff" stroke-width="1.3"/><rect x="7.5" y="7.5" width="4" height="4" fill="#fff"/>'],
   bug: ["#E5493A", '<circle cx="8" cy="8" r="3" fill="#fff"/>'],
+  stream: ["#546E7A", '<path d="M4 5h6M6 8h6M4 11h5" stroke="#fff" stroke-width="1.6" stroke-linecap="round"/>'],  // a stream in the global view
 };
 
 function typeIcon(row) {
