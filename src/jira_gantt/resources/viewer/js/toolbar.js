@@ -5,7 +5,7 @@ import { MAX_BASELINES, ZOOMS, activeTab, baselineGroup, baselineKey, baselineSt
 import { currentShown, saveLayout } from "./layout.js";
 import { applyTheme, render } from "./app.js";
 import { scrollToToday } from "./chart.js";
-import { editInGanttProject, listStreams, openStream, pull, pullAll, pushPreview } from "./pull.js";
+import { deleteBaseline, editInGanttProject, listStreams, openStream, pull, pullAll, pushPreview } from "./pull.js";
 
 export function renderToolbar(view) {
   const tab = activeTab();
@@ -72,6 +72,7 @@ export function renderToolbar(view) {
     setPerFile(view, "baselines", picked.map((b) => b.value));
     render({ keepScroll: true, reopen: "baselines" });
   });
+  for (const button of $("baselinesMenu").querySelectorAll("[data-delete]")) button.onclick = () => deleteBaseline(button.dataset.delete);
   for (const branch of $("baselinesMenu").querySelectorAll("details.tree")) {
     branch.ontoggle = () => (branch.open ? closedStreams.delete(branch.dataset.group) : closedStreams.add(branch.dataset.group));
   }
@@ -106,12 +107,16 @@ async function toggleOpenMenu(event) {
   }
 }
 
+const CREATION_BASELINE = "Stream created";  // the starting reference of the stream: never deleted
 const closedStreams = new Set();  // branches of the baseline tree closed by the user, kept across redraws
 
-/** The baselines menu: a flat list for a file; in the global view a tree, one branch per stream with its baselines. */
+/** The baselines menu: a flat list for a file; in the global view a tree, one branch per stream with its baselines.
+ * In the latest version of a stream every baseline but "Stream created" has a × deleting it from the `.gan`. */
 function baselineMenu(view, chosen) {
   if (!view.baselines.length) return '<div class="hint">No baselines in this file.</div>';
-  const option = (b) => `<label><input type="checkbox" value="${esc(baselineKey(b))}" data-group="${esc(baselineGroup(b))}"${chosen.includes(baselineKey(b)) ? " checked" : ""}> ${esc(b.name)}</label>`;
+  const deletable = (b) => activeTab().editable && !b.key && b.name !== CREATION_BASELINE;
+  const remove = (b) => `<button type="button" class="baseline-delete" data-delete="${esc(b.name)}" title="Delete this baseline from the .gan (the older versions keep it)" aria-label="Delete the baseline ${esc(b.name)}">×</button>`;
+  const option = (b) => `<div class="baseline-row"><label><input type="checkbox" value="${esc(baselineKey(b))}" data-group="${esc(baselineGroup(b))}"${chosen.includes(baselineKey(b)) ? " checked" : ""}> ${esc(b.name)}</label>${deletable(b) ? remove(b) : ""}</div>`;
   const streams = baselineStreams(view);
   if (streams.length === 1 && !streams[0]) {
     return view.baselines.map(option).join("") + `<div class="hint">Up to ${MAX_BASELINES} at a time, drawn under each bar.</div>`;

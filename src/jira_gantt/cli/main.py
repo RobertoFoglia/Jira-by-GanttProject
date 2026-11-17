@@ -233,7 +233,7 @@ def _print_pull(result: PullResult, out: Console) -> None:
         f"renamed: {len(s.renamed)}, moved in the tree: {len(s.restructured)}, removed: {len(s.removed)}, "
         f"Jira values not applied: {len(s.divergences)}"
     )
-    out.print(f"  baseline: {s.baseline}")
+    out.print(f"  baseline: {s.baseline or 'none, no date changed'}")
     if s.kept_changes:
         out.print(f"  [yellow]kept in the .gan, not yet pushed: {len(s.kept_changes)}[/yellow] (`jira-gantt push`)")
     _latest(result.latest, result.latest_warning, out)

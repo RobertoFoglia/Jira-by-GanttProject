@@ -2,7 +2,7 @@
 // GanttProject instance, run by the server.
 
 import { $, esc } from "./util.js";
-import { GLOBAL, SHOWN, TOKEN, activeTab, state } from "./state.js";
+import { GLOBAL, SHOWN, TOKEN, activeTab, perFile, setPerFile, state } from "./state.js";
 import { loadTabs, loadView, select, staleGlobal } from "./app.js";
 
 // Both answer with what the CLI prints: it is shown as it is, in the outcome panel, with a button to copy it.
@@ -72,6 +72,29 @@ export async function openStream(slug) {
   } catch (error) {
     showError("Stream not opened", error.message);
   }
+}
+
+/** The × of a baseline: deleted from the latest version of the stream, after a confirmation. */
+export async function deleteBaseline(name) {
+  const index = state.active, view = state.views[index];
+  if (!confirm(`Delete the baseline "${name}" from the latest version of ${view.title}? The older versions keep it.`)) return;
+  try {
+    state.quietUntil = Date.now() + 3000;
+    const { response, data } = await post(`/api/gantts/${index}/delete-baseline`, { revision: view.revision, name });
+    if (!response.ok) return showError("Baseline not deleted", data.error);
+    view.revision = data.revision;
+    setPerFile(view, "baselines", perFile(view, "baselines", null)?.filter((key) => key !== name) ?? null);
+    const flash = $("flash");
+    if (flash) {
+      flash.className = "ok";
+      flash.textContent = data.open_in_ganttproject
+        ? `Baseline "${name}" deleted: reopen the file in GanttProject (Project → Open), or its next save puts it back`
+        : `Baseline "${name}" deleted from the .gan`;
+    }
+  } catch (error) {
+    showError("Baseline not deleted", error.message);
+  }
+  await loadView(index);
 }
 
 /** The push in two steps: the preview (nothing written), then, confirmed, the writing of that same preview. */

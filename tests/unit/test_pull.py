@@ -257,10 +257,19 @@ def test_suspension_becomes_segments_with_stable_ids(
     assert [p.id for p in again.children] == ids  # the parts keep their ids across pulls
 
 
+def started_on_jira(stream_example: FakeJira, day: str) -> None:
+    """FD-3 started on Jira on that day: its dates follow Jira, so the next pull moves them."""
+    stream_example.issues.remove(stream_example.by_key()["FD-3"])
+    issue = raw_issue("FD-3", "Story", "Signed contracts archive", epic="FD-1", status="In Progress", remaining_h=16,
+                      history=[(day, "In Progress")])  # fmt: skip
+    stream_example.add(issue)
+
+
 def test_weekly_baseline_only_at_the_first_pull_of_the_week(
     store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
 ) -> None:
     first = pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    started_on_jira(stream_example, "2026-10-27")
     second = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11))
     assert (first.summary.week_baseline, second.summary.week_baseline) == ("Week 2026-W44", "")
     names = read_gan(store.latest("digital-signature").gan).baselines()
@@ -271,15 +280,28 @@ def test_weekly_baseline_only_at_the_first_pull_of_the_week(
     )
 
 
+def test_a_pull_that_moves_no_date_adds_no_baseline(
+    store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
+) -> None:
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    before = read_gan(store.latest("digital-signature").gan).baselines()
+    same = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11))
+    assert same.summary.baseline == ""
+    assert read_gan(store.latest("digital-signature").gan).baselines() == before
+    assert "none added, no date changed" in store.latest("digital-signature").report.read_text(encoding="utf-8")
+
+
 def test_baselines_of_older_versions_get_the_time_of_their_pull(
     store: StreamStore, stream_example: FakeJira, client: JiraClient, settings: Settings
 ) -> None:
     pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    started_on_jira(stream_example, "2026-10-27")
     second = pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=11, minute=5))
     path = second.gan.gan  # as an older version wrote them
     text = path.read_text().replace("Before pull 2026-10-29 09:00", "Before pull 2026-10-29")
     path.write_text(text.replace("Before pull 2026-10-29 11:05", "Before pull 2026-10-29 (2)"))
     assert "Before pull 2026-10-29 (2)" in read_gan(path).baselines()
+    started_on_jira(stream_example, "2026-10-28")
     pull_stream("digital-signature", client=client, settings=settings, now=LATER.replace(hour=15, minute=30))
     names = read_gan(store.latest("digital-signature").gan).baselines()
     assert [n for n in names if n.startswith("Before pull")] == [

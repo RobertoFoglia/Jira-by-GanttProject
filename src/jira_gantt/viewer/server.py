@@ -3,7 +3,9 @@
 - A watcher thread follows every file (the resolved link and its modification time) and tells the open pages at
   once, through Server-Sent Events (`/api/events`): a save in GanttProject or a pull refreshes the tab.
 - Moving, resizing, showing or hiding columns (`POST /api/gantts/<i>/columns`) saves the task table into the latest
-  version, as GanttProject does, only if the file did not change since the page read it.
+  version, as GanttProject does, only if the file did not change since the page read it. So does the × of a baseline
+  in the Baselines menu (`POST /api/gantts/<i>/delete-baseline`, `{"revision", "name"}`): the baseline leaves the
+  latest version, never "Stream created".
 - The PULL button (`POST /api/gantts/<i>/pull`) runs the same pull as the CLI; the PUSH button
   (`POST /api/gantts/<i>/push`) the same push, in two steps: the preview (`{"apply": false}`, nothing written), then,
   after the user's confirmation on the page, the writing of that same preview (`{"apply": true}`), refused if the file
@@ -37,6 +39,7 @@ from jira_gantt.config import ConfigError
 from jira_gantt.gan import GanValidationError
 from jira_gantt.jira.errors import JiraError
 from jira_gantt.models.workflow import Workflow
+from jira_gantt.services.baseline_delete import delete_baseline
 from jira_gantt.services.global_view import global_view
 from jira_gantt.services.pull import UnexportedChangesError
 from jira_gantt.services.streams import StreamError, StreamStore
@@ -45,6 +48,7 @@ from jira_gantt.services.targets import Target, resolve_targets
 from jira_gantt.services.view import gantt_view, revision
 
 WATCH_INTERVAL_S = 0.25
+_ACTIONS = ("pull", "push", "edit", "columns", "delete-baseline", "close")  # POST /api/gantts/<i>/<action>
 _STATIC = re.compile(r"^(viewer\.css|js/[a-z]+\.js)$")  # the only files served from resources/viewer/
 _CONTENT_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 KEEPALIVE_S = 15.0
@@ -295,7 +299,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             parts = self.path.strip("/").split("/")
             index = self._index(parts[2]) if len(parts) == 4 and parts[:2] == ["api", "gantts"] else None
             opening = parts == ["api", "open"]
-            if not opening and (index is None or parts[3] not in ("pull", "push", "edit", "columns", "close")):
+            if not opening and (index is None or parts[3] not in _ACTIONS):
                 return self._error(HTTPStatus.NOT_FOUND, "not found")
             length = int(self.headers.get("Content-Length") or 0)
             try:
@@ -311,6 +315,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 return self._edit(index, bool(body.get("again", False)))
             if parts[3] == "columns":
                 return self._columns(index, body)
+            if parts[3] == "delete-baseline":
+                return self._delete_baseline(index, body)
             if parts[3] == "push":
                 return self._push(index, bool(body.get("apply", False)))
             self._pull(index, bool(body.get("merge", False)))
@@ -323,6 +329,17 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 saved = save_columns(target, str(body.get("revision", "")), layout)
             except (KeyError, TypeError, ValueError):
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid columns: [{id, width}] expected")
+            except StaleFileError as exc:
+                return self._error(HTTPStatus.CONFLICT, str(exc))
+            except (StreamError, GanValidationError) as exc:
+                return self._error(HTTPStatus.BAD_REQUEST, str(exc))
+            opened = target.path.resolve() in viewer.open_files()
+            self._json(HTTPStatus.OK, {"file": saved.file, "revision": saved.revision, "open_in_ganttproject": opened})
+
+        def _delete_baseline(self, index: int, body: dict[str, Any]) -> None:
+            target = viewer.target(index)
+            try:
+                saved = delete_baseline(target, str(body.get("revision", "")), str(body.get("name", "")))
             except StaleFileError as exc:
                 return self._error(HTTPStatus.CONFLICT, str(exc))
             except (StreamError, GanValidationError) as exc:

@@ -176,7 +176,7 @@ def test_pull_versions_and_rollback_commands(settings: Settings, stream_example:
     pulled = runner.invoke(app, ["pull", "digital-signature"])
     assert pulled.exit_code == 0, pulled.output
     assert "v002 built on v001" in pulled.output
-    assert "baseline: Before pull 2026-10-22 10:30" in pulled.output
+    assert "baseline: none, no date changed" in pulled.output  # Jira as at the creation: nothing moved
     assert "At risk (4)" in pulled.output
     assert "Check the report:" in pulled.output and "digital-signature-latest.diff.md" in pulled.output
     latest = stream_dir(settings) / "digital-signature-latest.diff.md"

@@ -31,6 +31,19 @@ def week_baseline(day: date) -> str:
     return WEEK_BASELINE.format(year=year, week=week)
 
 
+def remove_baseline(project: etree._Element, name: str) -> bool:
+    """Removes the baseline with that name (and `<previous>`, if it is left empty); False if there is none."""
+    previous = project.find("previous")
+    if previous is None:
+        return False
+    found = [baseline for baseline in previous.findall("previous-tasks") if baseline.get("name") == name]
+    for baseline in found:
+        previous.remove(baseline)
+    if not len(previous):
+        project.remove(previous)
+    return bool(found)
+
+
 DURATION_COLUMN = "tpd6"  # TaskDefaultColumn.DURATION
 NOTES_COLUMN = "tpd15"  # TaskDefaultColumn.NOTES
 RESOURCES_COLUMN = "tpd13"  # TaskDefaultColumn.RESOURCES: the resources allocated to the task

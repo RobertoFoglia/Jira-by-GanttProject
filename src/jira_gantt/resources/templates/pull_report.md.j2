@@ -3,7 +3,11 @@
 Pull from Jira into stream `{{ s.slug }}`: new version built on {{ s.previous }}.
 
 - **Perimeter**: {{ s.perimeter }}
+{% if s.baseline %}
 - **Baseline with the dates before the pull**: "{{ s.baseline }}" (select it in GanttProject to see what moved)
+{% else %}
+- **Baseline**: none added, no date changed
+{% endif %}
 {% if s.week_baseline %}
 - **Weekly baseline**: "{{ s.week_baseline }}" (the reference to compare the next weeks with)
 {% endif %}

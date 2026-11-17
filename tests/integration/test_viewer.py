@@ -165,6 +165,24 @@ def test_columns_of_an_older_version_are_not_saved(viewer: Viewer, store: Stream
     assert status == 400 and "never changed" in answer["error"]
 
 
+def test_a_baseline_is_deleted_from_the_latest_version(viewer: Viewer, store: StreamStore) -> None:
+    token = {"X-Viewer-Token": viewer.token}
+    view = call(viewer, "/api/gantts/0")[1]
+    assert [b["name"] for b in view["baselines"]] == ["Stream created", "Week 2026-W43"]
+    data = {"revision": view["revision"], "name": "Week 2026-W43"}
+    assert call(viewer, "/api/gantts/0/delete-baseline", data=data)[0] == 403
+    status, answer = call(viewer, "/api/gantts/0/delete-baseline", data=data, **token)
+    assert status == 200 and answer["revision"] != view["revision"]
+    assert [b["name"] for b in call(viewer, "/api/gantts/0")[1]["baselines"]] == ["Stream created"]
+    assert call(viewer, "/api/gantts/0/delete-baseline", data=data, **token)[0] == 409  # read before the change
+    data = {"revision": answer["revision"], "name": "Stream created"}
+    status, answer = call(viewer, "/api/gantts/0/delete-baseline", data=data, **token)
+    assert status == 400 and "never deleted" in answer["error"]
+    viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
+    data = {"revision": call(viewer, "/api/gantts/1")[1]["revision"], "name": "Week 2026-W43"}
+    assert call(viewer, "/api/gantts/1/delete-baseline", data=data, **token)[0] == 400  # history is never changed
+
+
 def second_stream(client: JiraClient, settings: Settings) -> None:
     """Another stream in the same folder, not open in the viewer."""
     request = CreateStreamRequest(name="Archive migration", perimeter=Perimeter(tickets=["FD-1"]))

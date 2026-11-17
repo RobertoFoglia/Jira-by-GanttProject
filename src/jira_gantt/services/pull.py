@@ -2,8 +2,9 @@
 
 1. If the latest `.gan` has planning changes not written to Jira yet, the pull stops (push them first) unless a
    merge is requested: then the `.gan` keeps them.
-2. The new version starts from a copy of the latest one and gets a "Before pull YYYY-MM-DD HH:MM" baseline with its
-   dates; the first pull of an ISO week also adds a "Week YYYY-Www" baseline with the updated dates.
+2. The new version starts from a copy of the latest one and, if some date moved, gets a "Before pull YYYY-MM-DD
+   HH:MM" baseline with its dates; the first pull of an ISO week whose dates differ from the latest weekly baseline
+   also adds a "Week YYYY-Www" baseline with the updated dates. A pull that moves nothing adds no baseline.
 3. Tasks and issues are matched only by "Jira ID"; names, labels and informational columns follow Jira.
 4. Dates follow Jira only for the facts: issues started, ready, released or discarded. To-do issues keep the dates of
    the `.gan`, and Jira divergences go into the report.
@@ -28,7 +29,7 @@ from jira_gantt.clock import ROME
 from jira_gantt.config import Settings
 from jira_gantt.gan import GanValidationError, columns, notes, validate
 from jira_gantt.gan.assignment import assignee_of, ensure_resource, set_assignee
-from jira_gantt.gan.builder import RESOURCES_FIELD, GanDocument, add_view_column, week_baseline
+from jira_gantt.gan.builder import RESOURCES_FIELD, GanDocument, add_view_column, remove_baseline, week_baseline
 from jira_gantt.gan.colors import (
     APPLICATION_COLORS,
     FLAG_NOTE_TITLE,
@@ -266,8 +267,14 @@ class _Updater:
         _drop_dangling_allocations(self.gan)
         _summarize(self.gan, self.calendar)
         self._final_colors_and_notes()
+        dates = _task_dates(self.gan)
+        if _baseline_dates(self.gan, self.summary.baseline) == dates:  # nothing moved: the baseline says nothing new
+            remove_baseline(self.gan.project, self.summary.baseline)
+            self.summary.baseline = ""
         week = week_baseline(self.today)
-        if week not in self.gan.baselines():  # the first pull of the week: the reference for the weeks after
+        weeks = [name for name in self.gan.baselines() if name.startswith("Week ")]
+        # the first pull of the week whose dates differ from the latest weekly one: the reference for the weeks after
+        if week not in weeks and (not weeks or _baseline_dates(self.gan, weeks[-1]) != dates):
             self.summary.week_baseline = _add_baseline(parse_tree(self.gan.tree), week)
         _set_version_line(self.gan, version, self.today)
         self.summary.total = len(self.gan.by_key())
@@ -653,6 +660,24 @@ def _add_baseline(gan: GanFile, name: str) -> str:
             },
         )
     return unique
+
+
+def _task_dates(gan: GanFile) -> dict[str, tuple[str, str, str]]:
+    """The dates a baseline would keep of every task: id → start, duration, milestone."""
+    return {
+        str(task.id): (task.start.isoformat(), str(task.duration), task.element.get("meeting", "false"))
+        for task in gan.tasks()
+    }
+
+
+def _baseline_dates(gan: GanFile, name: str) -> dict[str, tuple[str, str, str]]:
+    for baseline in gan.project.findall("previous/previous-tasks"):
+        if baseline.get("name") == name:
+            return {
+                t.get("id", ""): (t.get("start", ""), t.get("duration", ""), t.get("meeting", "false"))
+                for t in baseline.findall("previous-task")
+            }
+    return {}
 
 
 def _summarize(gan: GanFile, calendar: WorkCalendar) -> None:

@@ -385,6 +385,18 @@ def test_resizing_and_hiding_are_saved_too(page: Page, store: StreamStore) -> No
     assert [i for i, _ in file_columns(store)][-1] == "tpc4"  # a column shown again goes at the end
 
 
+def test_the_cross_of_a_baseline_deletes_it_from_the_gan(page: Page, store: StreamStore) -> None:
+    page.click("#baselinesButton")
+    menu = page.locator("#baselinesMenu")
+    expect(menu.locator(".baseline-row", has_text="Stream created").locator(".baseline-delete")).to_have_count(0)
+    page.once("dialog", lambda dialog: dialog.accept())
+    menu.locator(".baseline-row", has_text="Week 2026-W43").locator(".baseline-delete").click()
+    expect(menu.locator(".baseline-row")).to_have_count(1)
+    expect(page.locator("#flash")).to_contain_text('Baseline "Week 2026-W43" deleted')
+    names = [b.get("name") for b in etree.parse(str(store.latest("digital-signature").gan)).iter("previous-tasks")]
+    assert names == ["Stream created"]
+
+
 def test_an_older_version_keeps_its_layout_in_the_browser(page: Page, viewer: Viewer, store: StreamStore) -> None:
     viewer.targets[1] = Target(store.latest("digital-signature").gan, "v001", editable=False)
     before = file_columns(store)

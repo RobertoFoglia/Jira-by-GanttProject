@@ -4,7 +4,15 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ## [Unreleased]
 
+### Changed
+
+- **No baseline without changes**: a pull that moves no date adds no "Before pull" baseline, and the weekly
+  baseline is added only when its dates differ from the latest weekly one.
+
 ### Added
+
+- **Viewer**: a × on the name of a baseline in the Baselines menu deletes it from the latest version of the
+  stream, after a confirmation (never "Stream created"; the older versions keep it).
 
 - **The tree follows Jira**: at every pull an issue moved on Jira to another epic or story moves in the Gantt as the
   same task (id, dates, notes, dependencies, allocations); issues gone from the stream are deleted from the new
