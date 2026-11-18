@@ -8,6 +8,7 @@ import { renderChart, scrollToToday } from "./chart.js";
 import { collapseTree, filterTree, orderTree, parseFilter } from "./rows.js";
 import { renderResources } from "./resources.js";
 import { currentShown, saveLayout } from "./layout.js";
+import { renderLegend, toggleLegend } from "./legend.js";
 
 function reportError(message) {
   document.body.dataset.error = message;
@@ -213,7 +214,7 @@ function renderStatus(view, counts) {
     (view.schedule && !resources ? `<span class="schedule" title="${activeTab()?.global ? "Streams in this view: the SPI of each is in the tooltip of its name" : "Schedule index of the stream: % complete over % expected today by the baseline (1 on plan, below 1 late)"}">${esc(view.schedule)}</span>` : "") +
     (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
     `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
-    `<span id="flash"></span><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>C</kbd> critical · <kbd>E</kbd> edit</span>`;
+    `<span id="flash"></span><button class="link" id="legendButton" aria-controls="legend" aria-expanded="${!$("legend").hidden}" title="What the colors and signs mean (L)">Legend</button><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>C</kbd> critical · <kbd>E</kbd> edit · <kbd>L</kbd> legend</span>`;
   $("flash").className = message[0];
   $("flash").textContent = message[1];
   const clear = (key) => () => { setPerFile(view, key, key.endsWith("filters") ? {} : []); render({ keepScroll: true }); };
@@ -222,6 +223,7 @@ function renderStatus(view, counts) {
   if ($("clearFilters")) $("clearFilters").onclick = clear(resources ? "rfilters" : "filters");
   if (counts.sorting) $("clearSort").onclick = clear(resources ? "rsort" : "sort");
   if (counts.closedHidden) $("showClosed").onclick = toggleOpenOnly;
+  $("legendButton").onclick = () => toggleLegend();
 }
 
 // -- live updates: the server watches the files and tells this page at once --------------------------------
@@ -250,6 +252,7 @@ function listen() {
 }
 
 (async () => {
+  renderLegend();
   try { await loadTabs(); } catch (error) { showState(`<span class="bad">${esc(error.message)}</span>`); return; }
   if (!state.tabs.length) { showState("Nothing to show."); return; }
   await loadView(0);

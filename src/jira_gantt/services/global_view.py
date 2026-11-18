@@ -125,6 +125,7 @@ def _stream_row(
         duration=duration,
         complete=complete,
         color=STREAM_COLOR,
+        status_color=STREAM_COLOR,
         status="",
         phase="",
         assignee="",

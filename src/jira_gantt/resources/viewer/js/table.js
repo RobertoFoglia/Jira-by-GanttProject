@@ -52,8 +52,13 @@ export function renderTable(items, options) {
         return `<div class="td name" style="width:${c.width}px;padding-left:${4 + row.level * 16}px">${caret}${typeIcon(row)}${flag}<div class="scroll" title="${esc(row.schedule ? `${value} — ${row.schedule}` : value)}"><span class="label">${esc(value)}</span></div></div>`;
       }
       if (c.id === "tpd14" && value) return `<div class="td" style="width:${c.width}px"><span class="swatch" style="background:${esc(value)}"></span><span class="text">${esc(value)}</span></div>`;
-      const kind = c.id === keyColumn ? " key" : NUMERIC_KINDS.has(c.kind) ? " num" : "";
       const text = c.id === "tpd15" ? value.split("\n")[0] : value;
+      if (c.id === keyColumn) {  // the Jira ID shows the bar color: red or orange when blocked, late or behind
+        const bar = hexOf(row.color ?? row.task?.color);
+        const alert = bar && bar.toLowerCase() !== (toneOf(row) || "").toLowerCase();
+        return `<div class="td key${alert ? " alert" : ""}" style="width:${c.width}px${alert ? `;--alert:${bar}` : ""}" title="${esc(value)}"><span class="text">${esc(text)}</span></div>`;
+      }
+      const kind = NUMERIC_KINDS.has(c.kind) ? " num" : "";
       return `<div class="td${kind}" style="width:${c.width}px" title="${esc(value)}"><span class="text">${esc(text)}</span></div>`;
     }).join("");
     const tone = toneOf(row);
@@ -113,11 +118,14 @@ function typeIcon(row) {
   return `<svg class="type-icon" viewBox="0 0 16 16" width="16" height="16" role="img" aria-label="${esc(type)}"><title>${esc(type)}</title><rect width="16" height="16" rx="3" fill="${icon[0]}"/>${icon[1]}</svg>`;
 }
 
-/** The status color of a row (the color of its bar): only a plain hex color is used. */
+/** The status color of a row: the color of its bar without the alerts (red and orange stay on the bar and the
+ * Jira ID), so the status always shows. Only a plain hex color is used. */
 function toneOf(row) {
-  const color = row.color ?? row.task?.color ?? "";
-  return /^#[0-9a-f]{6}$/i.test(color) ? color : null;
+  const task = row.task ?? row;
+  return hexOf(task.status_color || task.color);
 }
+
+const hexOf = (color) => (/^#[0-9a-f]{6}$/i.test(color ?? "") ? color : null);
 
 /** Click: ascending → descending → none on that column only; Shift+click: the same, keeping the other columns. */
 export function nextSort(sort, id, add) {

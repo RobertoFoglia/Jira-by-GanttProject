@@ -6,11 +6,15 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Changed
 
+- **Viewer**: the table rows always show the status color; red and orange (blocked, late, behind schedule) show
+  only on the bar and on the Jira ID cell.
 - **No baseline without changes**: a pull that moves no date adds no "Before pull" baseline, and the weekly
   baseline is added only when its dates differ from the latest weekly one.
 
 ### Added
 
+- **Viewer**: a **Legend** button in the status bar (or L) explaining every color and sign: status, alerts,
+  flag, testing phase, critical path, baselines, resource load, risk reasons.
 - **Viewer**: a × on the name of a baseline in the Baselines menu deletes it from the latest version of the
   stream, after a confirmation (never "Stream created"; the older versions keep it).
 

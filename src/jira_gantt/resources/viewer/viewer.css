@@ -183,6 +183,10 @@ code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; background: va
 .td.name .flag { flex: none; color: var(--bad); margin-right: 4px; font-size: 12px; line-height: 1; }
 .trow.toned { background: color-mix(in srgb, var(--tone) var(--tone-mix), var(--bg)); box-shadow: inset 3px 0 0 var(--tone); }
 .trow.toned .td.key { color: color-mix(in srgb, var(--muted) 70%, var(--text)); }  /* stays AA on the tint */
+/* blocked, late or behind: the Jira ID only; the accent at the start of the row keeps the status color */
+.trow .td.key.alert { background: color-mix(in srgb, var(--alert) calc(var(--tone-mix) * 2.5), var(--bg));
+  color: var(--text); font-weight: 600; }
+.trow.toned .td.key.alert:first-child { box-shadow: inset 3px 0 0 var(--tone); }  /* drawn over the row's accent */
 .trow.toned:nth-child(even) { background: color-mix(in srgb, var(--tone) var(--tone-mix), var(--stripe)); }
 .th .resize { position: absolute; top: 0; right: 0; width: 8px; height: 100%; cursor: col-resize; z-index: 2; }  /* inside the header: not clipped */
 .th .resize:hover, .th .resize.dragging { background: color-mix(in srgb, var(--accent) 40%, transparent); }
@@ -223,6 +227,23 @@ svg .bar-label { font-size: 11px; font-weight: 600; pointer-events: none; }
 .status-bar .file { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .status-bar kbd { font: 11px ui-monospace, Menlo, monospace; border: 1px solid var(--line-strong); border-bottom-width: 2px;
   border-radius: 4px; padding: 0 4px; background: var(--raised); }
+/* the legend, opened from the status bar: above it, on the right */
+.legend-panel { position: fixed; z-index: 50; right: 12px; bottom: 34px; width: min(560px, calc(100vw - 24px));
+  max-height: calc(100vh - 140px); overflow: auto; background: var(--raised); border: 1px solid var(--line);
+  border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px 16px 14px; font-size: 12px; line-height: 1.45; }
+.legend-panel[hidden] { display: none; }
+.legend-panel h2 { margin: 0 0 6px; font-size: 14px; }
+.legend-panel h3 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.legend-panel p { margin: 0 0 6px; color: var(--muted); }
+.legend-panel ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.legend-panel li { display: flex; gap: 10px; align-items: flex-start; }
+.legend-panel .sign { flex: none; width: 44px; display: flex; justify-content: center; padding-top: 1px; }
+.legend-panel .sign:empty { display: none; }
+.legend-panel .close { position: absolute; top: 8px; right: 8px; }
+.legend-panel .key-alert { font-weight: 600; font-size: 11px; white-space: nowrap; padding: 0 4px; border-radius: 3px;
+  background: color-mix(in srgb, #E53935 calc(var(--tone-mix) * 2.5), var(--bg)); }
+.legend-panel .flag-sign { color: var(--bad); font-size: 14px; line-height: 1; }
+.legend-panel .dimmed { opacity: .45; }
 #tip { position: fixed; z-index: 60; pointer-events: none; display: none; max-width: min(460px, 90vw);
   background: var(--tip-bg); color: var(--tip-text); border-radius: var(--radius); padding: 10px 12px; font-size: 12px;
   line-height: 1.5; box-shadow: var(--shadow); white-space: pre-wrap; }

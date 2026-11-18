@@ -68,6 +68,27 @@ PALETTE: Final = {
 LEGACY_COLORS: Final = frozenset({"#7b1fa2", "#2e7d32", "#1565c0", "#64b5f6", "#9e9e9e", "#00897B"})
 APPLICATION_COLORS: Final = frozenset(c.lower() for c in {*PALETTE.values(), *LEGACY_COLORS})
 
+# red and orange are alerts (blocked, late, behind schedule): only the bar and the Jira ID show them
+ALERT_COLORS: Final = frozenset(PALETTE[s].lower() for s in (BarStatus.BLOCKED, BarStatus.LATE, BarStatus.BEHIND))
+_PHASE_STATUS: Final = {
+    Phase.READY: BarStatus.DONE,
+    Phase.RELEASED: BarStatus.DONE,
+    Phase.DISCARDED: BarStatus.OUTSIDE_JIRA,
+    Phase.IN_REVIEW: BarStatus.IN_REVIEW,
+    Phase.IN_PROGRESS: BarStatus.IN_PROGRESS,
+    Phase.SUSPENDED: BarStatus.TO_DO,
+    Phase.TO_DO: BarStatus.TO_DO,
+}
+
+
+def status_color(color: str, phase: Phase | None) -> str:
+    """The color of the status alone: the bar color, unless it is an alert (red or orange), which gives way to the
+    color of the workflow phase. A color chosen by hand stays."""
+    if color.lower() not in ALERT_COLORS:
+        return color
+    return PALETTE[_PHASE_STATUS[phase] if phase else BarStatus.TO_DO]
+
+
 # (color, code, meaning), for the report legend
 LEGEND: Final = (
     ("Green", PALETTE[BarStatus.DONE], "done"),

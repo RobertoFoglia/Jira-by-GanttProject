@@ -6,6 +6,7 @@ import { render } from "./app.js";
 import { scrollToTask, scrollToToday, stickLabels } from "./chart.js";
 import { setMode, setZoom, toggleCriticalOnly, toggleOpenOnly, toggleReviewOnly } from "./toolbar.js";
 import { editInGanttProject } from "./pull.js";
+import { toggleLegend } from "./legend.js";
 
 /** Hover, tooltip and selection for the rows of the table and their bars; `describe(row, element)` → tooltip html. */
 export function bindRows(rows, describe) {
@@ -106,7 +107,8 @@ document.addEventListener("keydown", (event) => {
   else if ((event.key === "i" || event.key === "I") && $("inProgress")) toggleOpenOnly();
   else if ((event.key === "u" || event.key === "U") && $("underReview")) toggleReviewOnly();
   else if ((event.key === "c" || event.key === "C") && $("criticalOnly")) toggleCriticalOnly();
+  else if (event.key === "l" || event.key === "L") toggleLegend();
   else if (event.key === "+" || event.key === "=") setZoom(levels[Math.min(at + 1, levels.length - 1)]);
   else if (event.key === "-" || event.key === "_") setZoom(levels[Math.max(at - 1, 0)]);
-  else if (event.key === "Escape") { document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")); $("tip").style.display = "none"; }
+  else if (event.key === "Escape") { document.querySelectorAll(".menu.open").forEach((m) => m.classList.remove("open")); $("tip").style.display = "none"; if (!$("legend").hidden) toggleLegend(false); }
 });

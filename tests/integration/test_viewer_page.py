@@ -416,11 +416,22 @@ def test_rows_carry_the_status_color_of_their_bar(page: Page, store: StreamStore
             const view = await (await fetch('/api/gantts/0')).json();
             return [...document.querySelectorAll('#tableBody .trow')].map((row) => {
                 const task = view.tasks.find((t) => String(t.id) === row.dataset.id);
-                return [task.color, row.classList.contains('toned'), row.style.getPropertyValue('--tone')];
+                return [task.status_color, row.classList.contains('toned'), row.style.getPropertyValue('--tone')];
             });
         }"""
     )
     assert rows and all(toned and tone == color for color, toned, tone in rows if color)
+    edit_by_hand(store.latest("digital-signature").gan, "FD-21", color="#E53935")  # late: red on the bar
+    row = page.locator("#tableBody .trow", has=page.locator(".td.key", has_text="FD-21"))
+    key = row.locator(".td.key")
+    expect(key).to_have_attribute("style", re.compile(r"--alert:\s*#E53935"), timeout=5000)
+    expect(key).to_have_class(re.compile(r"\balert\b"))
+    assert row.evaluate("(r) => r.style.getPropertyValue('--tone')").lower() != "#e53935"  # the row keeps the status
+    alerts = page.evaluate(
+        """async () => (await (await fetch('/api/gantts/0')).json()).tasks
+            .filter((t) => t.color !== t.status_color).length"""
+    )
+    assert page.locator("#tableBody .td.key.alert").count() == alerts  # one per red or orange bar
     edit_by_hand(store.latest("digital-signature").gan, "FD-3", color="red;background:url(x)")  # not a plain color
     expect(page.locator("#tableBody")).to_contain_text("Signed contracts archive")
     row = page.locator("#tableBody .trow", has_text="Signed contracts archive")
@@ -618,3 +629,22 @@ def test_the_global_baselines_are_a_tree_chosen_stream_by_stream(page: Page) -> 
     page.locator("#baselinesMenu details.tree").first.locator("summary").click()  # closed, and it stays closed
     page.locator("#baselinesMenu details.tree").nth(1).locator("input").first.uncheck()
     expect(page.locator("#baselinesMenu details.tree").first).not_to_have_attribute("open", "")
+
+
+def test_the_legend_opens_from_the_status_bar(page: Page) -> None:
+    legend = page.locator("#legend")
+    expect(legend).to_be_hidden()
+    page.click("#legendButton")
+    expect(legend).to_be_visible()
+    expect(page.locator("#legendButton")).to_have_attribute("aria-expanded", "true")
+    for text in ("Behind schedule", "In review", "Critical path", "Baselines", "Overloaded", "Red flag"):
+        expect(legend).to_contain_text(text, ignore_case=True)
+    page.reload()  # remembered in the browser
+    page.wait_for_selector("#chartSvg .bar")
+    expect(legend).to_be_visible()
+    page.keyboard.press("Escape")
+    expect(legend).to_be_hidden()
+    page.keyboard.press("l")
+    expect(legend).to_be_visible()
+    page.click("#closeLegend")
+    expect(legend).to_be_hidden()

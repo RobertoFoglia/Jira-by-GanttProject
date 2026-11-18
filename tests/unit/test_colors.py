@@ -2,7 +2,16 @@ from datetime import date
 
 import pytest
 
-from jira_gantt.gan.colors import PALETTE, BarStatus, bar_status, behind, review_age, risk_note, risk_reasons
+from jira_gantt.gan.colors import (
+    PALETTE,
+    BarStatus,
+    bar_status,
+    behind,
+    review_age,
+    risk_note,
+    risk_reasons,
+    status_color,
+)
 from jira_gantt.models.jira import IssueKind, JiraIssue, Phase, StatusCategory
 from jira_gantt.services.plan import EstimateSource, PlanTask
 from jira_gantt.services.review import ReviewPlan
@@ -211,3 +220,23 @@ def test_a_test_planned_later_does_not_age() -> None:
     planned = task(review, duration=20)
     planned.review = ReviewPlan(date(2026, 10, 20), 3)
     assert review_age(planned, TODAY, CAL) == 2
+
+
+@pytest.mark.parametrize(
+    ("phase", "expected"),
+    [
+        (Phase.IN_PROGRESS, BarStatus.IN_PROGRESS),
+        (Phase.IN_REVIEW, BarStatus.IN_REVIEW),
+        (Phase.TO_DO, BarStatus.TO_DO),
+        (Phase.SUSPENDED, BarStatus.TO_DO),
+        (None, BarStatus.TO_DO),
+    ],
+)
+def test_the_status_color_drops_the_alerts(phase: Phase | None, expected: BarStatus) -> None:
+    for alert in (BarStatus.LATE, BarStatus.BLOCKED, BarStatus.BEHIND):
+        assert status_color(PALETTE[alert], phase) == PALETTE[expected]  # red and orange: the bar and the Jira ID only
+
+
+def test_the_status_color_keeps_the_other_colors() -> None:
+    assert status_color(PALETTE[BarStatus.IN_REVIEW], Phase.IN_REVIEW) == PALETTE[BarStatus.IN_REVIEW]
+    assert status_color("#123456", Phase.IN_PROGRESS) == "#123456"  # chosen by hand

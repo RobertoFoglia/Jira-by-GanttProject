@@ -27,7 +27,7 @@ from pydantic import BaseModel
 from jira_gantt.clock import ROME
 from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of
-from jira_gantt.gan.colors import FLAG_NOTE_TITLE
+from jira_gantt.gan.colors import FLAG_NOTE_TITLE, status_color
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.gan.review import review_plan, task_window
 from jira_gantt.models.jira import Phase
@@ -76,7 +76,8 @@ class ViewTask(BaseModel):
     last: date  # last working day (the start for a milestone)
     duration: int
     complete: int
-    color: str
+    color: str  # the bar color: red or orange when blocked, late or behind schedule
+    status_color: str = ""  # the color of the status alone, without the alerts (`gan/colors.py`, `status_color`)
     status: str
     phase: str  # the workflow phase of the status ("ready", "released"…), "" for tasks without a known status
     assignee: str
@@ -352,6 +353,7 @@ def _task(
         duration=task.duration,
         complete=task.complete,
         color=task.color,
+        status_color=status_color(task.color, phase),
         status=gan.value(task, columns.STATUS),
         phase=str(phase or ""),
         assignee=assignee_of(gan, task) or gan.value(task, columns.ASSIGNEE),
