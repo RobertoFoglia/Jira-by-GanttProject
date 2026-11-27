@@ -1,8 +1,10 @@
 """The viewer server on a free local port, with the "Digital signature" stream and the fake Jira."""
 
+import shutil
 import threading
 from collections.abc import Iterator
 from datetime import date
+from pathlib import Path
 
 import pytest
 
@@ -12,7 +14,7 @@ from jira_gantt.jira.client import JiraClient
 from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.push import PushPreview, apply_push, preview_push
 from jira_gantt.services.streams import StreamStore
-from jira_gantt.services.targets import Target, resolve_targets
+from jira_gantt.services.targets import Target, resolve_folder, resolve_targets
 from jira_gantt.viewer.server import PushPlan, RunOutput, Viewer, make_server, serve
 from tests.unit.test_pull import LATER
 
@@ -54,6 +56,23 @@ def viewer(store: StreamStore, client: JiraClient, settings: Settings, opened: l
         open_files=lambda: {target.path.resolve() for target in opened},  # the instances still running
         interval=0.02,
     )
+    yield from _running(viewer)
+
+
+@pytest.fixture
+def folder_viewer(store: StreamStore, tmp_path: Path) -> Iterator[Viewer]:
+    """A viewer on a folder with two copies of the stream's .gan, `a.gan` and `b.gan`: no pull or push."""
+    folder = tmp_path / "plans"
+    folder.mkdir()
+    for name in ("a.gan", "b.gan"):
+        shutil.copyfile(store.latest("digital-signature").gan, folder / name)
+    viewer = Viewer(
+        resolve_folder(store, folder), store, today=lambda: date(2026, 10, 29), interval=0.02, folder=folder
+    )
+    yield from _running(viewer)
+
+
+def _running(viewer: Viewer) -> Iterator[Viewer]:
     server = make_server(viewer, 0)
     thread = threading.Thread(target=serve, args=(viewer, server), daemon=True)
     thread.start()

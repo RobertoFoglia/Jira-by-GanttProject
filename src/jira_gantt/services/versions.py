@@ -11,7 +11,7 @@ from jira_gantt.gan.assignment import assignee_of
 from jira_gantt.gan.builder import CREATION_BASELINE
 from jira_gantt.gan.reader import GanFile, read_gan
 from jira_gantt.models.version import Origin, PlannedTask, VersionRecord
-from jira_gantt.services.streams import StreamStore, VersionFiles, write_new
+from jira_gantt.services.streams import StreamError, StreamStore, VersionFiles, write_new
 
 
 @dataclass(frozen=True)
@@ -110,6 +110,8 @@ def record_for(
 
 
 def list_versions(store: StreamStore, slug: str) -> list[VersionInfo]:
+    if not store.exists(slug):
+        raise StreamError(f"stream '{slug}' does not exist in {store.root}")
     pushes = store.pushes(slug)
     infos = []
     for version in store.versions(slug):

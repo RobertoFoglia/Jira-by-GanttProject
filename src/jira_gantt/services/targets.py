@@ -2,6 +2,7 @@
 
 A slug means `streams/<slug>/<slug>-latest.gan` (the link to the latest version: saving writes into it); a path
 means that file, for example an older version in `history/`. No arguments means every stream of the streams folder.
+A folder means every `.gan` file at its top level (`resolve_folder`): files given by path, never pulled or pushed.
 The same file is never listed twice: two GanttProject instances on one file would overwrite each other's saves.
 """
 
@@ -31,6 +32,20 @@ def resolve_targets(store: StreamStore, args: list[str]) -> list[Target]:
         targets = [_from_slug(store, slug) for slug in store.slugs() if store.versions(slug)]
         if not targets:
             raise StreamError(f"no stream with versions in {store.root}: create one with `jira-gantt stream create`")
+    return _unique(targets)
+
+
+def resolve_folder(store: StreamStore, folder: Path) -> list[Target]:
+    """The `.gan` files at the top level of a folder (not below it), by name."""
+    if not folder.is_dir():
+        raise StreamError(f"{folder} is not a folder")
+    targets = _unique([_from_path(store, path) for path in sorted(folder.glob("*.gan")) if path.is_file()])
+    if not targets:
+        raise StreamError(f"no GanttProject file (.gan) in {folder}")
+    return targets
+
+
+def _unique(targets: list[Target]) -> list[Target]:
     unique: dict[Path, Target] = {}
     for target in targets:
         unique.setdefault(target.path.resolve(), target)

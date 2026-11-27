@@ -226,3 +226,18 @@ def test_status_command(settings: Settings, stream_example: FakeJira) -> None:
     assert result.exit_code == 0, result.output
     assert 'compared with "Stream created"' in result.output  # no weekly baseline before this week yet
     assert "status-2026-10-22.md" in result.output
+
+
+@pytest.mark.usefixtures("with_token")
+def test_a_stream_in_another_folder(settings: Settings, stream_example: FakeJira, tmp_path: Path) -> None:
+    elsewhere = tmp_path / "projects"
+    option = ["--streams-dir", str(elsewhere)]
+    created = runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1", *option])
+    assert created.exit_code == 0, created.output
+    assert (elsewhere / "digital-signature" / "stream.toml").is_file()
+    assert not stream_dir(settings).exists()  # nothing in the default streams folder
+    assert runner.invoke(app, ["pull", "digital-signature", *option]).exit_code == 0
+    assert "v002" in runner.invoke(app, ["versions", "digital-signature", *option]).output
+    assert runner.invoke(app, ["stream", "exclude", "digital-signature", "FD-4", *option]).exit_code == 0
+    missing = runner.invoke(app, ["versions", "digital-signature"])  # the same folder is needed on every command
+    assert missing.exit_code == 1 and "does not exist" in missing.output

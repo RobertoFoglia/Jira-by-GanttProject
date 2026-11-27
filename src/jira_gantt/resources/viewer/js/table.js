@@ -45,7 +45,7 @@ export function renderTable(items, options) {
       if (c.id === nameColumn) {
         const open = !collapsed.has(row.id);
         const caret = row.summary && !options.filtering
-          ? `<button class="caret" data-toggle="${esc(row.id)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(row.name)}">${open ? "▾" : "▸"}</button>`
+          ? `<button class="caret" data-toggle="${esc(row.id)}" aria-expanded="${open}" aria-label="${open ? "Collapse" : "Expand"} ${esc(row.name)}" title="Alt+click: the whole branch">${open ? "▾" : "▸"}</button>`
           : '<span class="caret none"></span>';
         // flagged on Jira: a red flag before the name, the row and the bar keep their status color
         const flag = row.flag ? `<span class="flag" role="img" aria-label="Flagged" title="${esc(row.flag)}">⚑</span>` : "";
@@ -70,7 +70,8 @@ export function renderTable(items, options) {
     : `<div class="state">${options.empty || (options.filtering ? "No row matches the filters." : "Nothing to show.")}</div>`;
 
   for (const caret of $("tableBody").querySelectorAll("[data-toggle]")) {
-    caret.onclick = (event) => { event.stopPropagation(); options.onToggle(caret.dataset.toggle); };
+    // Alt+click: the whole branch below it too
+    caret.onclick = (event) => { event.stopPropagation(); options.onToggle(caret.dataset.toggle, event.altKey); };
   }
   for (const th of $("tableHead").querySelectorAll(".th")) {
     const sortBy = (event) => {

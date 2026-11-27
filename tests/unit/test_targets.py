@@ -7,7 +7,7 @@ from jira_gantt.jira.client import JiraClient
 from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.streams import StreamError, StreamStore
-from jira_gantt.services.targets import resolve_targets
+from jira_gantt.services.targets import resolve_folder, resolve_targets
 from tests.conftest import NOW
 from tests.unit.test_pull import LATER
 
@@ -59,3 +59,29 @@ def test_only_the_latest_version_is_editable(store: StreamStore, client: JiraCli
     outside = first.parent.parent.parent.parent / "mine.gan"
     outside.write_bytes(first.read_bytes())
     assert resolve_targets(store, [str(outside)])[0].editable  # a file of the user, outside the streams
+
+
+def test_a_folder_is_every_gan_at_its_top_level(store: StreamStore, tmp_path: Path) -> None:
+    gan = store.latest("digital-signature").gan.read_bytes()
+    folder = tmp_path / "plans"
+    (folder / "below").mkdir(parents=True)
+    for name in ("b.gan", "a.gan", "below/c.gan"):
+        (folder / name).write_bytes(gan)
+    (folder / "notes.txt").write_text("x")
+    (folder / "a-latest.gan").symlink_to("a.gan")
+    targets = resolve_folder(store, folder)
+    assert [t.path.name for t in targets] == ["a-latest.gan", "b.gan"]  # the link and its file are one target
+    assert all(t.slug is None and t.editable for t in targets)
+
+
+def test_a_history_folder_is_read_only(store: StreamStore, client: JiraClient, settings: Settings) -> None:
+    pull_stream("digital-signature", client=client, settings=settings, now=LATER)
+    folder = store.latest("digital-signature").gan.parent
+    assert [t.editable for t in resolve_folder(store, folder)] == [False, True]
+
+
+def test_a_folder_without_gan_files(store: StreamStore, tmp_path: Path) -> None:
+    with pytest.raises(StreamError, match="no GanttProject file"):
+        resolve_folder(store, tmp_path)
+    with pytest.raises(StreamError, match="not a folder"):
+        resolve_folder(store, tmp_path / "missing")

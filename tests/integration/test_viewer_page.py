@@ -121,11 +121,38 @@ def test_fit_zoom_and_collapse(page: Page) -> None:
     assert page.locator("#tableBody .trow").count() < rows
 
 
+def test_collapse_all_and_expand_all(page: Page) -> None:
+    rows = page.locator("#tableBody .trow")
+    every = rows.count()
+    page.click("#collapseAll")
+    top = rows.count()
+    assert top < every and page.locator("#tableBody .caret[aria-expanded=true]").count() == 0
+    page.click("#expandAll")
+    expect(rows).to_have_count(every)
+    page.keyboard.press("<")
+    expect(rows).to_have_count(top)
+    page.keyboard.press(">")
+    expect(rows).to_have_count(every)
+    page.reload()  # remembered per file
+    page.wait_for_selector("#chartSvg .bar")
+    expect(rows).to_have_count(every)
+    first = page.locator("#tableBody .caret[data-toggle]").first
+    first.click(modifiers=["Alt"])  # the whole branch
+    first.click()  # open it again: the branches below it stay closed
+    assert top < rows.count() < every
+    page.click("[data-mode=resources]")
+    people = rows.count()
+    page.click("#expandAll")
+    assert rows.count() > people
+    page.click("#collapseAll")
+    expect(rows).to_have_count(people)
+
+
 def test_tabs_with_the_keyboard(page: Page) -> None:
     page.locator("#tab-0").focus()
     page.keyboard.press("ArrowRight")
     expect(page.locator("#tab-1")).to_have_attribute("aria-selected", "true")
-    expect(page.locator("#toolbar")).to_contain_text("Read-only file")  # a file given by path: no PULL
+    expect(page.locator("#toolbar")).to_contain_text("No pull or push")  # a file given by path: no PULL
 
 
 def test_a_save_in_ganttproject_refreshes_the_page(page: Page, store: StreamStore) -> None:
@@ -648,3 +675,23 @@ def test_the_legend_opens_from_the_status_bar(page: Page) -> None:
     expect(legend).to_be_visible()
     page.click("#closeLegend")
     expect(legend).to_be_hidden()
+
+
+def test_a_folder_shows_one_tab_per_file_without_pull_or_push(browser: Browser, folder_viewer: Viewer) -> None:
+    context = browser.new_context(viewport={"width": 1400, "height": 800})
+    page = context.new_page()
+    errors: list[str] = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.goto(f"http://127.0.0.1:{folder_viewer.port}/")
+    page.wait_for_selector("#chartSvg .bar")
+    expect(page.locator(".tab")).to_have_count(3)
+    expect(page.locator(".tab").last).to_contain_text("All files")
+    assert page.locator("#pull, #push").count() == 0
+    expect(page.locator("#toolbar")).to_contain_text("No pull or push")
+    page.click("#openButton")
+    expect(page.locator("#openMenu")).to_contain_text("Every file is already in this page.")
+    page.locator(".tab").last.click()
+    page.wait_for_selector("#chartSvg .bar")
+    assert page.locator("#pull, #push").count() == 0  # the global tab pulls only streams
+    context.close()
+    assert errors == []

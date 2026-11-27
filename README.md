@@ -23,9 +23,14 @@ uv run jira-gantt stream create "Digital signature" --ticket PROJ-1,PROJ-40
 
 # from a JQL: the results, their sub-tasks and the ancestors
 uv run jira-gantt stream create "Digital signature" --jql 'project = PROJ AND labels = signature' --start-date 2026-11-02
+
+# in another folder: then pass the same --streams-dir to every command of that stream (pull, push, view, status…)
+uv run jira-gantt stream create "Digital signature" --ticket PROJ-1 --streams-dir ~/projects/streams
+uv run jira-gantt pull digital-signature --streams-dir ~/projects/streams
 ```
 
-The result is in `streams/<slug>/`:
+The result is in `streams/<slug>/` (or `<streams-dir>/<slug>/`; `JIRA_GANTT_STREAMS_DIR` in `.env` changes the
+default):
 
 | File | Content |
 |---|---|
@@ -53,6 +58,8 @@ uv run jira-gantt open                            # every stream, each in its ow
 uv run jira-gantt open digital-signature streams/digital-signature/history/digital-signature-v002-2026-10-29.gan
 uv run jira-gantt view                            # every stream in the browser, one tab each (http://127.0.0.1:8765)
                                                   # plus "All streams": every tab together, with all the resources
+uv run jira-gantt view ~/plans                    # every .gan of a folder, one tab each: no pull or push
+# A second `view` starts on the next free port, next to the one running (or opens it, if it shows the same files)
 # Ctrl+C in the same terminal stops the viewer; `pkill -f "jira-gantt view"` stops one left running elsewhere
 ```
 
@@ -66,7 +73,7 @@ later, fill "Test planned on" (and "Test days") in GanttProject: the next pull e
 bar shows the SPI and forecast end of the stream; `jira-gantt status` adds SPI per epic, chronic slips and the
 critical path. Click a column header to sort
 (Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
-switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
+collapse or expand the whole tree with ⊟ and ⊞ (or `<` and `>`; Alt+click on a caret for one branch), switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
 Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:
 on the latest version the table is saved in the `.gan`, so GanttProject shows the same columns (reopen the file
 there if it is open).

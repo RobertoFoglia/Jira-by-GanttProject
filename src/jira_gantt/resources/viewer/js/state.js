@@ -7,6 +7,7 @@ export const SHOWN = 15, MAX_BASELINES = 4, MIN_COL = 40;
 export const ZOOMS = { fit: null, day: 30, week: 12, month: 4 };
 export const state = {
   tabs: [], active: 0, views: {}, updated: new Set(), selected: null, quietUntil: 0,
+  folder: undefined,  // the folder whose .gan files are the tabs (no pull or push), null for streams; from /api/info
   zoom: store.get("zoom", "day"), theme: store.get("theme", "auto"),
 };
 export const perFile = (view, key, fallback) => store.get(`${key}:${view.title}`, fallback);
@@ -47,6 +48,8 @@ export const GLOBAL_TAB = {
   index: GLOBAL, label: "All streams", slug: null, version: "", file: "Every stream of this page, with all the resources",
   global: true, can_pull: true, can_push: false, editable: false,
 };
+/** What a tab holds: a file of the folder, or a stream. */
+export const itemWord = () => (state.folder ? "file" : "stream");
 export const activeTab = () => state.tabs.find((tab) => tab.index === state.active);
 export const tabIndex = (text) => (text === GLOBAL ? GLOBAL : Number(text));
 
@@ -97,3 +100,12 @@ export function openTasks(tasks) {
 
 /** "tasks" or "resources": the chart shown for this file. */
 export const modeOf = (view) => perFile(view, "mode", "tasks");
+
+/** The tasks with tasks below them: the branches of the task tree. */
+export const parentIds = (tasks) => [...new Set(tasks.filter((task) => task.parent !== null).map((task) => task.parent))];
+
+/** Collapses or expands every branch of the tree shown: the tasks with children, or every person in Resources. */
+export function setAllCollapsed(view, collapse) {
+  if (modeOf(view) === "resources") setPerFile(view, "rexpanded", collapse ? [] : view.resources.map((r) => `r:${r.id}`));
+  else setPerFile(view, "collapsed", collapse ? parentIds(view.tasks) : []);
+}

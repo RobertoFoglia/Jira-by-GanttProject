@@ -17,9 +17,14 @@
   the streams (`GET /api/streams`) and adds one as a new tab (`POST /api/open`, `{"slug"}`); the × of a tab closes
   it (`POST /api/gantts/<i>/close`, never the last one). A closed tab keeps its index, so the others never move, and
   Open shows it again. The pages are told through the live events, as for a change.
+- On a folder (`jira-gantt view <folder>`) the tabs are its `.gan` files, never pulled or pushed: a file that appears
+  in the folder becomes a tab by itself, and OPEN lists the files of the folder instead of the streams.
+- `GET /api/info` says who this viewer is (port, process, folder, files shown), so a new viewer finds the ones
+  already running (`viewer/discovery.py`) and starts next to them without touching them.
 """
 
 import json
+import os
 import re
 import secrets
 import socketserver
@@ -35,6 +40,7 @@ from typing import Any
 
 from lxml import etree
 
+from jira_gantt import __version__
 from jira_gantt.config import ConfigError
 from jira_gantt.gan import GanValidationError
 from jira_gantt.jira.errors import JiraError
@@ -44,9 +50,10 @@ from jira_gantt.services.global_view import global_view
 from jira_gantt.services.pull import UnexportedChangesError
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.table_layout import StaleFileError, save_columns
-from jira_gantt.services.targets import Target, resolve_targets
+from jira_gantt.services.targets import Target, resolve_folder, resolve_targets
 from jira_gantt.services.view import gantt_view, revision
 
+APP = "jira-gantt-viewer"  # the name a viewer gives in /api/info
 WATCH_INTERVAL_S = 0.25
 _ACTIONS = ("pull", "push", "edit", "columns", "delete-baseline", "close")  # POST /api/gantts/<i>/<action>
 _STATIC = re.compile(r"^(viewer\.css|js/[a-z]+\.js)$")  # the only files served from resources/viewer/
@@ -87,7 +94,7 @@ class Viewer:
         targets: list[Target],
         store: StreamStore,
         *,
-        pull: PullFunction,
+        pull: PullFunction | None = None,
         today: Callable[[], date],
         push_preview: PushPreviewFunction | None = None,
         push_apply: PushApplyFunction | None = None,
@@ -95,6 +102,7 @@ class Viewer:
         open_files: OpenFilesFunction = set,
         now: Callable[[], datetime] = datetime.now,
         interval: float = WATCH_INTERVAL_S,
+        folder: Path | None = None,
     ) -> None:
         self.targets = list(targets)
         self.store = store
@@ -114,6 +122,9 @@ class Viewer:
         self.stopped = threading.Event()
         self.busy = threading.Lock()  # one pull or push at a time
         self.port = 0  # set by make_server, once bound
+        self.folder = folder  # the folder whose .gan files are the tabs, or None for streams and files
+        self.started = now()
+        self.appearing: dict[Path, str] = {}  # files new in the folder → their revision at the last tick
 
     def target(self, index: int) -> Target:
         """The tab's target, with the version label refreshed for streams (a pull moves the link)."""
@@ -158,11 +169,41 @@ class Viewer:
             self.revisions[index] = revision(self.targets[index])
             self.changed.notify_all()
 
+    def known(self, path: Path) -> int | None:
+        """The tab of a file, closed or not."""
+        resolved = path.resolve()
+        return next((i for i, t in enumerate(self.targets) if t.path.resolve() == resolved), None)
+
+    def folder_files(self) -> list[Target]:
+        if self.folder is None:
+            return []
+        try:
+            return resolve_folder(self.store, self.folder)
+        except StreamError:  # the folder is gone or empty right now
+            return []
+
+    def scan_folder(self) -> list[int]:
+        """Files new in the folder become tabs, once complete: the same revision on two ticks, as for a save."""
+        appearing: dict[Path, str] = {}
+        added: list[int] = []
+        for target in self.folder_files():
+            resolved = target.path.resolve()
+            if self.known(resolved) is not None:
+                continue
+            value = revision(target)
+            if value and self.appearing.get(resolved) == value:
+                added.append(self.add(target))
+            else:
+                appearing[resolved] = value
+        self.appearing = appearing
+        return added
+
     def watch(self) -> None:
         """Until stopped: a revision that changed and then stayed the same for one tick (a save completed) is
-        published to the waiting pages."""
+        published to the waiting pages; on a folder, a new file becomes a tab."""
         seen = list(self.revisions)
         while not self.stopped.wait(self.interval):
+            self.scan_folder()
             now = [revision(target) for target in list(self.targets)]
             seen += [""] * (len(now) - len(seen))  # a tab added in the meantime
             stable = [
@@ -283,7 +324,9 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             if parts == ["api", "events"]:
                 return self._events()
             if parts == ["api", "streams"]:
-                return self._json(HTTPStatus.OK, self._streams())
+                return self._json(HTTPStatus.OK, self._files() if viewer.folder else self._streams())
+            if parts == ["api", "info"]:
+                return self._json(HTTPStatus.OK, _info(viewer))
             if parts == ["api", "gantts", "all"]:
                 return self._global()
             if parts[0] == "static" and (content := _static("/".join(parts[1:]))) is not None:
@@ -307,7 +350,7 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             except json.JSONDecodeError:
                 return self._error(HTTPStatus.BAD_REQUEST, "invalid JSON")
             if opening:
-                return self._open(str(body.get("slug", "")))
+                return self._open(str(body.get("slug", "")).strip())
             assert index is not None  # noqa: S101 - checked above
             if parts[3] == "close":
                 return self._close(index)
@@ -376,21 +419,31 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
                 found.append({"slug": slug, "name": name, "version": versions[-1].label, "open": slug in shown})
             return found
 
+        def _files(self) -> list[dict[str, object]]:
+            """On a folder: its .gan files, as the streams are listed, and whether each is already a tab."""
+            shown = {viewer.targets[i].path.resolve() for i in viewer.shown()}
+            return [
+                {"slug": t.path.name, "name": t.path.name, "version": t.version, "open": t.path.resolve() in shown}
+                for t in viewer.folder_files()
+            ]
+
         def _open(self, slug: str) -> None:
-            if not slug or "/" in slug or slug.endswith(".gan"):
-                return self._error(HTTPStatus.BAD_REQUEST, "a stream slug expected")
+            """A stream, or on a folder one of its files by name."""
+            if not slug or "/" in slug or (viewer.folder is None) == slug.endswith(".gan"):
+                return self._error(HTTPStatus.BAD_REQUEST, "a file of the folder expected" if viewer.folder
+                                   else "a stream slug expected")  # fmt: skip
             try:
-                target = resolve_targets(viewer.store, [slug])[0]
+                arg = str(viewer.folder / slug) if viewer.folder else slug
+                target = resolve_targets(viewer.store, [arg])[0]
             except StreamError as exc:
                 return self._error(HTTPStatus.NOT_FOUND, str(exc))
-            resolved = target.path.resolve()
-            known = next((i for i, t in enumerate(viewer.targets) if t.path.resolve() == resolved), None)
+            known = viewer.known(target.path)
             if known is None:
                 return self._json(HTTPStatus.OK, {"index": viewer.add(target)})
             if known in viewer.closed:  # closed before: the same tab again
                 viewer.reopen(known)
                 return self._json(HTTPStatus.OK, {"index": known})
-            self._error(HTTPStatus.CONFLICT, f"stream '{slug}' is already open", index=known)
+            self._error(HTTPStatus.CONFLICT, f"'{slug}' is already open", index=known)
 
         def _close(self, index: int) -> None:
             if len(viewer.shown()) <= 1:
@@ -443,6 +496,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             target = viewer.target(index)
             if target.slug is None:
                 return self._error(HTTPStatus.BAD_REQUEST, "this tab is a file, not a stream: nothing to pull")
+            if viewer.pull_function is None:
+                return self._error(HTTPStatus.NOT_IMPLEMENTED, "the pull is not available here")
             if not viewer.busy.acquire(blocking=False):
                 return self._error(HTTPStatus.CONFLICT, "a pull or a push is already running")
             try:
@@ -489,6 +544,20 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
             self._json(HTTPStatus.OK, {"output": plan.output, "issues": plan.issues, "points": plan.points})
 
     return Handler
+
+
+def _info(viewer: Viewer) -> dict[str, object]:
+    """Who this viewer is: how a new one finds it, and whether it already shows what it was asked."""
+    return {
+        "app": APP,
+        "version": __version__,
+        "pid": os.getpid(),
+        "port": viewer.port,
+        "folder": str(viewer.folder.resolve()) if viewer.folder else None,
+        "streams": str(viewer.store.root.resolve()),
+        "files": sorted({str(viewer.targets[i].path.resolve()) for i in viewer.shown()}),
+        "started": viewer.started.isoformat(timespec="seconds"),
+    }
 
 
 def _tab(index: int, target: Target) -> dict[str, object]:

@@ -71,6 +71,7 @@ button, select, input { font: inherit; color: inherit; }
 .seg button { border: none; background: var(--raised); height: 28px; padding: 0 10px; cursor: pointer; }
 .seg button + button { border-left: 1px solid var(--line-strong); }
 .seg button[aria-pressed="true"] { background: var(--selected); font-weight: 600; }
+#collapseAll, #expandAll { font-size: 18px; line-height: 1; padding: 0 8px; }  /* the tree signs ⊟ ⊞, too small at the text size */
 /* filters: filled with their status color when on */
 /* off: the color of the filtered status with the tint of the table rows; on: the full color */
 .seg button.filter-btn { background: color-mix(in srgb, var(--fill) var(--tone-mix), var(--raised)); }

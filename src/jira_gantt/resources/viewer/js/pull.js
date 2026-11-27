@@ -65,12 +65,12 @@ export async function listStreams() {
 export async function openStream(slug) {
   try {
     const { response, data } = await post("/api/open", { slug });
-    if (!response.ok && data.index === undefined) return showError("Stream not opened", data.error);
+    if (!response.ok && data.index === undefined) return showError("Not opened", data.error);
     await loadTabs();
     staleGlobal();
     select(data.index);
   } catch (error) {
-    showError("Stream not opened", error.message);
+    showError("Not opened", error.message);
   }
 }
 

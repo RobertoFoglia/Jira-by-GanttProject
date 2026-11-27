@@ -1,8 +1,11 @@
 """The viewer server for real, on a free local port. Requests go through urllib: respx only fakes Jira (httpx)."""
 
 import json
+import shutil
+import time
 import urllib.error
 import urllib.request
+from pathlib import Path
 from typing import Any
 
 from jira_gantt.config import Settings
@@ -234,3 +237,39 @@ def test_close_hides_a_tab_and_open_shows_it_again(viewer: Viewer) -> None:
     assert (status, answer["error"]) == (409, "the last tab stays open")
     assert call(viewer, "/api/open", data={"slug": "digital-signature"}, **token) == (200, {"index": 0})
     assert [t["index"] for t in call(viewer, "/api/gantts")[1]] == [0, 1]
+
+
+def test_a_folder_viewer_shows_its_files_without_pull_or_push(folder_viewer: Viewer) -> None:
+    token = {"X-Viewer-Token": folder_viewer.token}
+    tabs = call(folder_viewer, "/api/gantts")[1]
+    assert [(Path(t["file"]).name, t["can_pull"], t["can_push"]) for t in tabs] == [
+        ("a.gan", False, False),
+        ("b.gan", False, False),
+    ]
+    status, info = call(folder_viewer, "/api/info")
+    assert status == 200 and info["app"] == "jira-gantt-viewer" and info["port"] == folder_viewer.port
+    assert info["folder"] == str(folder_viewer.folder.resolve()) and len(info["files"]) == 2  # type: ignore[union-attr]
+    assert call(folder_viewer, "/api/gantts/0/pull", data={}, **token)[0] == 400
+    assert call(folder_viewer, "/api/gantts/0/push", data={}, **token)[0] == 501
+    files = call(folder_viewer, "/api/streams")[1]  # Open lists the files of the folder
+    assert [(f["slug"], f["open"]) for f in files] == [("a.gan", True), ("b.gan", True)]
+    assert call(folder_viewer, "/api/gantts/1/close", data={}, **token)[0] == 200
+    assert [f["open"] for f in call(folder_viewer, "/api/streams")[1]] == [True, False]
+    assert call(folder_viewer, "/api/open", data={"slug": "b.gan"}, **token)[1] == {"index": 1}  # the same tab again
+    for wrong in ("digital-signature", "../b.gan", ""):
+        assert call(folder_viewer, "/api/open", data={"slug": wrong}, **token)[0] == 400, wrong
+    assert call(folder_viewer, "/api/open", data={"slug": "missing.gan"}, **token)[0] == 404
+
+
+def test_a_new_file_in_the_folder_becomes_a_tab(folder_viewer: Viewer) -> None:
+    assert folder_viewer.folder is not None
+    shutil.copyfile(folder_viewer.folder / "a.gan", folder_viewer.folder / "c.gan")
+    deadline = time.monotonic() + 5
+    while len(call(folder_viewer, "/api/gantts")[1]) < 3 and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert [Path(t["file"]).name for t in call(folder_viewer, "/api/gantts")[1]] == ["a.gan", "b.gan", "c.gan"]
+
+
+def test_a_stream_viewer_says_who_it_is(viewer: Viewer) -> None:
+    info = call(viewer, "/api/info")[1]
+    assert info["folder"] is None and len(info["files"]) == 1  # the link and its file are one target

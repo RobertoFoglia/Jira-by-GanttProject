@@ -1,7 +1,7 @@
 // Entry point: tabs, loading, render, status bar, live updates from the server.
 
 import { $, esc, store } from "./util.js";
-import { GLOBAL, GLOBAL_TAB, REVIEW_PHASE, TOKEN, activeTab, baselineKey, chosenBaselines, columnsOf, criticalOnly, defaultCollapsed, modeOf, openTasks, perFile, reviewOnly, setPerFile, state, tabIndex } from "./state.js";
+import { GLOBAL, GLOBAL_TAB, REVIEW_PHASE, TOKEN, activeTab, baselineKey, chosenBaselines, columnsOf, criticalOnly, defaultCollapsed, modeOf, parentIds, openTasks, perFile, reviewOnly, setPerFile, state, tabIndex } from "./state.js";
 import { renderToolbar, toggleCriticalOnly, toggleOpenOnly, toggleReviewOnly } from "./toolbar.js";
 import { renderTable } from "./table.js";
 import { renderChart, scrollToToday } from "./chart.js";
@@ -34,8 +34,13 @@ async function getJSON(url) {
 }
 
 export async function loadTabs() {
+  if (state.folder === undefined) state.folder = (await getJSON("/api/info")).folder;
   const streams = await getJSON("/api/gantts");
-  state.tabs = streams.length ? [...streams, GLOBAL_TAB] : [];  // the global tab last
+  const global = state.folder
+    ? { ...GLOBAL_TAB, label: "All files", file: `Every file of ${state.folder}, with all the resources` }
+    : GLOBAL_TAB;
+  // the global tab last; it pulls only if some tab can
+  state.tabs = streams.length ? [...streams, { ...global, can_pull: streams.some((tab) => tab.can_pull) }] : [];
   renderTabs();
 }
 
@@ -71,7 +76,7 @@ export function renderTabs() {
   $("tabs").innerHTML = state.tabs.map((tab) => {
     const view = state.views[tab.index];
     const selected = tab.index === state.active;
-    const name = view?.title || tab.slug || tab.label;
+    const name = state.folder ? tab.label : view?.title || tab.slug || tab.label;  // a folder: the file names
     return `<button class="tab${state.updated.has(tab.index) ? " updated" : ""}${tab.global ? " global" : ""}" role="tab" id="tab-${tab.index}"
       aria-selected="${selected}" tabindex="${selected ? 0 : -1}" data-index="${tab.index}" title="${esc(tab.file)}">
       <span>${esc(name)}</span><span class="version">${esc(tab.version)}</span>
@@ -158,6 +163,13 @@ export function render({ keepScroll = true, reopen = null } = {}) {
   else { $("chartBody").scrollLeft = left; $("chartHead").scrollLeft = left; }
 }
 
+/** The ids of every task below a task, at any depth. */
+function descendants(tasks, id) {
+  const below = [];
+  for (const task of tasks) if (task.parent === id || below.includes(task.parent)) below.push(task.id);  // parents first
+  return below;
+}
+
 /** The task table and chart: sorted inside the hierarchy, filtered by column (ancestors kept, dimmed). */
 function renderTasks(view) {
   const columns = columnsOf(view).filter((c) => c.shown);
@@ -169,6 +181,7 @@ function renderTasks(view) {
   const review = reviewOnly(), critical = criticalOnly();
   const filtering = review || critical || Object.values(parsed).some((f) => f && f.test);
   const collapsed = new Set(perFile(view, "collapsed", defaultCollapsed(view)));
+  const parents = new Set(parentIds(view.tasks));
   const tasks = openTasks(view.tasks);  // parents come before their children: a hidden parent hides them
   const ordered = orderTree(tasks, sort, kinds);
   const keep = review || critical ? (row) => (!review || row.phase === REVIEW_PHASE) && (!critical || (row.critical && !row.summary)) : null;
@@ -177,9 +190,11 @@ function renderTasks(view) {
   renderTable(items, {
     view, columns, nameColumn: "tpd3", keyColumn: "tpc0", collapsed, filtering, sort, filters, keys: { widths: "widths" },
     empty: review && critical ? "No critical ticket in review." : review ? "No ticket in review." : critical ? "No critical task: no open task, or every one has float." : null,
-    onToggle: (id) => {
+    onToggle: (id, branch) => {
       const key = Number(id);
-      collapsed.has(key) ? collapsed.delete(key) : collapsed.add(key);
+      const keys = branch ? [key, ...descendants(view.tasks, key)].filter((k) => parents.has(k)) : [key];
+      const collapse = !collapsed.has(key);
+      for (const k of keys) collapse ? collapsed.add(k) : collapsed.delete(k);
       setPerFile(view, "collapsed", [...collapsed]);
       render({ keepScroll: true });
     },
@@ -214,7 +229,7 @@ function renderStatus(view, counts) {
     (view.schedule && !resources ? `<span class="schedule" title="${activeTab()?.global ? "Streams in this view: the SPI of each is in the tooltip of its name" : "Schedule index of the stream: % complete over % expected today by the baseline (1 on plan, below 1 late)"}">${esc(view.schedule)}</span>` : "") +
     (view.read_at ? `<span>Jira read on ${esc(view.read_at)}</span>` : "") +
     `<span class="file" title="${esc(view.file)}">${esc(view.file)}</span><span class="spacer"></span>` +
-    `<span id="flash"></span><button class="link" id="legendButton" aria-controls="legend" aria-expanded="${!$("legend").hidden}" title="What the colors and signs mean (L)">Legend</button><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>C</kbd> critical · <kbd>E</kbd> edit · <kbd>L</kbd> legend</span>`;
+    `<span id="flash"></span><button class="link" id="legendButton" aria-controls="legend" aria-expanded="${!$("legend").hidden}" title="What the colors and signs mean (L)">Legend</button><span><kbd>T</kbd> today · <kbd>F</kbd> fit · <kbd>+</kbd>/<kbd>−</kbd> zoom · <kbd>&lt;</kbd>/<kbd>&gt;</kbd> collapse/expand all · <kbd>R</kbd> resources · <kbd>I</kbd> to do · <kbd>U</kbd> under review · <kbd>C</kbd> critical · <kbd>E</kbd> edit · <kbd>L</kbd> legend</span>`;
   $("flash").className = message[0];
   $("flash").textContent = message[1];
   const clear = (key) => () => { setPerFile(view, key, key.endsWith("filters") ? {} : []); render({ keepScroll: true }); };

@@ -1,11 +1,19 @@
 // The toolbar: OPEN, PULL and PUSH, edit, the "In progress" filter, zoom, today, baselines and columns menus, theme.
 
 import { $, esc, store } from "./util.js";
-import { MAX_BASELINES, ZOOMS, activeTab, baselineGroup, baselineKey, baselineStreams, chosenBaselines, columnsOf, layoutInFile, modeOf, openOnly, perFile, reviewOnly, criticalOnly, setPerFile, state } from "./state.js";
+import { MAX_BASELINES, ZOOMS, activeTab, baselineGroup, baselineKey, baselineStreams, chosenBaselines, columnsOf, layoutInFile, modeOf, openOnly, perFile, reviewOnly, criticalOnly, itemWord, setAllCollapsed, setPerFile, state } from "./state.js";
 import { currentShown, saveLayout } from "./layout.js";
 import { applyTheme, render } from "./app.js";
 import { scrollToToday } from "./chart.js";
 import { deleteBaseline, editInGanttProject, listStreams, openStream, pull, pullAll, pushPreview } from "./pull.js";
+
+/** Collapse all or expand all, in Tasks or Resources (`<` and `>`). */
+export function collapseAll(collapse) {
+  const view = state.views[state.active];
+  if (!view) return;
+  setAllCollapsed(view, collapse);
+  render({ keepScroll: true });
+}
 
 export function renderToolbar(view) {
   const tab = activeTab();
@@ -20,15 +28,18 @@ export function renderToolbar(view) {
   $("toolbar").innerHTML = `
     <div class="menu-wrap">
       <div class="seg actions" role="group" aria-label="Streams">
-        <button type="button" id="openButton" aria-haspopup="true" aria-expanded="false" title="Add a stream to this page">Open</button>
+        <button type="button" id="openButton" aria-haspopup="true" aria-expanded="false" title="${state.folder ? "Add a file of this folder" : "Add a stream"} to this page">Open</button>
         ${tab.can_pull ? `<button type="button" id="pull" title="${pullTitle}">PULL</button>` : ""}
         ${tab.can_push ? '<button type="button" id="push" title="Write the dates, estimates, assignees and epics of this version to Jira: a preview first, nothing is written without your confirmation">PUSH</button>' : ""}
       </div>
-      <div class="menu" id="openMenu" role="menu"><div class="hint">Loading the streams…</div></div>
+      <div class="menu" id="openMenu" role="menu"><div class="hint">Loading the ${itemWord()}s…</div></div>
     </div>
-    ${tab.can_pull ? "" : '<span class="meta" title="A file given by path: no pull">Read-only file</span>'}
+    ${tab.can_pull || tab.global ? "" : tab.editable
+    ? '<span class="meta" title="A file given by path or in a folder: never pulled from Jira or pushed to it">No pull or push</span>'
+    : '<span class="meta" title="An older version: never changed">Read-only file</span>'}
     <button class="btn" id="edit" title="${editTitle}"${tab.editable ? "" : " disabled"}>✎ Edit in GanttProject</button>
     ${resources ? "" : `<div class="seg" role="group" aria-label="Filters"><button type="button" class="filter-btn" id="inProgress" aria-pressed="${openOnly()}" title="Hide the closed issues: Approved, Done and Released (I)">To do</button><button type="button" class="filter-btn" id="underReview" aria-pressed="${reviewOnly()}" title="Show only the tickets in review: test and validation (U)">Under review</button><button type="button" class="filter-btn" id="criticalOnly" aria-pressed="${criticalOnly()}" title="Show only the critical path: open tasks without float, a delay moves the end of the stream (C)">Critical</button></div>`}
+    <div class="seg" role="group" aria-label="Tree"><button type="button" id="collapseAll" title="Collapse all (&lt;)" aria-label="Collapse all">⊟</button><button type="button" id="expandAll" title="Expand all (&gt;)" aria-label="Expand all">⊞</button></div>
     <div class="seg" role="group" aria-label="Chart"><button type="button" data-mode="tasks" aria-pressed="${!resources}" title="Tasks (R)">Tasks</button><button type="button" data-mode="resources" aria-pressed="${resources}" title="Resources and their load (R)">Resources</button></div>
     <div class="group"><span class="meta">Zoom</span><div class="seg" role="group" aria-label="Zoom">${zoomButtons}</div></div>
     <button class="btn" id="today" title="Scroll to today (T)">Today</button>
@@ -52,6 +63,8 @@ export function renderToolbar(view) {
 
   for (const button of $("toolbar").querySelectorAll("[data-zoom]")) button.onclick = () => setZoom(button.dataset.zoom);
   $("today").onclick = scrollToToday;
+  $("collapseAll").onclick = () => collapseAll(true);
+  $("expandAll").onclick = () => collapseAll(false);
   $("theme").onclick = () => { state.theme = { auto: "light", light: "dark", dark: "auto" }[state.theme]; store.set("theme", state.theme); applyTheme(); render({ keepScroll: true }); };
   if (tab.can_pull) $("pull").onclick = () => (tab.global ? pullAll() : pull(false));
   $("openButton").onclick = (event) => toggleOpenMenu(event);
@@ -85,7 +98,7 @@ export function renderToolbar(view) {
   $("resetColumns")?.addEventListener("click", () => { setPerFile(view, "columns", null); setPerFile(view, "widths", {}); render({ keepScroll: true }); });
 }
 
-/** The OPEN menu: the streams of the streams folder; those already in the page are checked. */
+/** The OPEN menu: the streams of the streams folder, or the files of the folder; those already in the page are checked. */
 async function toggleOpenMenu(event) {
   event.stopPropagation();
   const button = $("openButton"), menu = $("openMenu");
@@ -100,7 +113,9 @@ async function toggleOpenMenu(event) {
     menu.innerHTML = streams.map((s) => s.open
       ? `<div class="item done" title="Already in this page">✓ ${esc(s.name)} <span class="meta">${esc(s.version)}</span></div>`
       : `<button type="button" class="item" role="menuitem" data-slug="${esc(s.slug)}">${esc(s.name)} <span class="meta">${esc(s.version)}</span></button>`).join("") +
-      `<div class="hint">${streams.some((s) => !s.open) ? "A stream opens in a new tab, and joins All streams." : "Every stream is already in this page."}</div>`;
+      `<div class="hint">${streams.some((s) => !s.open)
+        ? `A ${itemWord()} opens in a new tab, and joins ${state.folder ? "All files" : "All streams"}.`
+        : `Every ${itemWord()} is already in this page.`}</div>`;
     for (const item of menu.querySelectorAll("[data-slug]")) item.onclick = () => { menu.classList.remove("open"); openStream(item.dataset.slug); };
   } catch (error) {
     menu.innerHTML = `<div class="hint bad">${esc(error.message)}</div>`;

@@ -13,6 +13,17 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Viewer**: **⊟ Collapse all** and **⊞ Expand all** in the toolbar (or `<` and `>`), on the tasks and on the
+  people in Resources, remembered per file; Alt+click on a caret collapses or expands its whole branch.
+- **`--streams-dir PATH`** on every stream command (`stream …`, `pull`, `push`, `status`, `versions`, `rollback`,
+  `open`, `view`): the streams live in that folder instead of `JIRA_GANTT_STREAMS_DIR` or `./streams`. `versions`
+  of a stream that does not exist there now stops with an error instead of listing nothing.
+- **Viewer on a folder**: `jira-gantt view <folder>` shows every `.gan` at the top level of the folder, one tab
+  each plus "All files", without pull or push and without any Jira configuration; a file that appears in the folder
+  becomes a tab by itself.
+- **Several viewers side by side**: a viewer answers `GET /api/info`; a new one probes ports 8765–8784, opens the
+  browser on the viewer already showing the same folder or files, otherwise starts on the first free port, never
+  touching the running ones.
 - **Viewer**: a **Legend** button in the status bar (or L) explaining every color and sign: status, alerts,
   flag, testing phase, critical path, baselines, resource load, risk reasons.
 - **Viewer**: a × on the name of a baseline in the Baselines menu deletes it from the latest version of the

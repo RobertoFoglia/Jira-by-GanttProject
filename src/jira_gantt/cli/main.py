@@ -5,7 +5,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import date
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 import typer
 from pydantic import ValidationError
@@ -29,7 +29,7 @@ from jira_gantt.services.pull import PullResult, PullSummary, pull_stream
 from jira_gantt.services.push import PushPreview, PushResult, apply_push, preview_push
 from jira_gantt.services.status_report import status_report
 from jira_gantt.services.streams import StreamError, StreamStore
-from jira_gantt.services.targets import Target, resolve_targets
+from jira_gantt.services.targets import Target, resolve_folder, resolve_targets
 from jira_gantt.services.versions import list_versions, rollback
 
 SHOWN = 15  # issues listed per section in the terminal; the report has them all
@@ -57,6 +57,11 @@ def _errors() -> Iterator[None]:
         raise typer.Exit(1) from exc
 
 
+def _fail(message: str) -> NoReturn:
+    console.print(f"[red]Error:[/red] {message}")
+    raise typer.Exit(1)
+
+
 @app.callback(invoke_without_command=True)
 def main(
     version: Annotated[bool, typer.Option("--version", help="Show the version and exit.")] = False,
@@ -69,9 +74,20 @@ def main(
 # -- token -------------------------------------------------------------------------------------------------
 
 
-def _settings() -> Settings:
+StreamsDir = Annotated[
+    Path | None,
+    typer.Option("--streams-dir", help="Folder of the streams; JIRA_GANTT_STREAMS_DIR or ./streams by default."),
+]
+
+
+def _settings(streams_dir: Path | None = None) -> Settings:
     with _errors():
-        return load_settings()
+        return _with_streams_dir(load_settings(), streams_dir)
+
+
+def _with_streams_dir(settings: Settings, streams_dir: Path | None) -> Settings:
+    """The settings with the streams folder given on the command line, if any."""
+    return settings if streams_dir is None else settings.model_copy(update={"streams_dir": streams_dir})
 
 
 @token_app.command("set")
@@ -121,9 +137,10 @@ def stream_create(
         str | None,
         typer.Option("--start-date", help="YYYY-MM-DD; today by default.", metavar="YYYY-MM-DD"),
     ] = None,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Creates a stream from tickets and/or JQL queries, with the first version of the .gan."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         request = CreateStreamRequest(
             name=name,
@@ -144,9 +161,11 @@ def stream_create(
 
 
 @stream_app.command("show")
-def stream_show(slug: Annotated[str, typer.Argument(help="Stream identifier.")]) -> None:
+def stream_show(
+    slug: Annotated[str, typer.Argument(help="Stream identifier.")], streams_dir: StreamsDir = None
+) -> None:
     """Shows the definition of a stream: perimeter, exclusions and their history."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         definition = StreamStore(settings.streams_dir).load(slug)
     console.print(f"[bold]{definition.name}[/bold] ({definition.slug})")
@@ -166,9 +185,10 @@ def stream_add(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     tickets: Annotated[list[str] | None, typer.Option("--ticket", "-t", help="Jira tickets to add.")] = None,
     jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL queries to add.")] = None,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Adds tickets or JQL queries to the perimeter; the issues enter the Gantt at the next pull."""
-    _edit(slug, PerimeterEdit(add_tickets=_keys(tickets), add_jqls=jqls or []))
+    _edit(slug, PerimeterEdit(add_tickets=_keys(tickets), add_jqls=jqls or []), streams_dir)
 
 
 @stream_app.command("remove")
@@ -176,31 +196,34 @@ def stream_remove(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     tickets: Annotated[list[str] | None, typer.Option("--ticket", "-t", help="Jira tickets to remove.")] = None,
     jqls: Annotated[list[str] | None, typer.Option("--jql", help="JQL queries to remove.")] = None,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Removes tickets or JQL queries; their issues leave the Gantt at the next pull."""
-    _edit(slug, PerimeterEdit(remove_tickets=_keys(tickets), remove_jqls=jqls or []))
+    _edit(slug, PerimeterEdit(remove_tickets=_keys(tickets), remove_jqls=jqls or []), streams_dir)
 
 
 @stream_app.command("exclude")
 def stream_exclude(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     keys: Annotated[list[str], typer.Argument(help="Issues to leave out, even if a ticket or a JQL finds them.")],
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Leaves issues out of the stream (with their sub-tasks)."""
-    _edit(slug, PerimeterEdit(exclude=_keys(keys)))
+    _edit(slug, PerimeterEdit(exclude=_keys(keys)), streams_dir)
 
 
 @stream_app.command("include")
 def stream_include(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     keys: Annotated[list[str], typer.Argument(help="Excluded issues to bring back.")],
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Brings back issues excluded earlier."""
-    _edit(slug, PerimeterEdit(include=_keys(keys)))
+    _edit(slug, PerimeterEdit(include=_keys(keys)), streams_dir)
 
 
-def _edit(slug: str, edit: PerimeterEdit) -> None:
-    settings = _settings()
+def _edit(slug: str, edit: PerimeterEdit, streams_dir: Path | None) -> None:
+    settings = _settings(streams_dir)
     with _errors():
         definition = edit_perimeter(StreamStore(settings.streams_dir), slug, edit, clock.now())
     console.print(f"Perimeter of [bold]{slug}[/bold] updated: {definition.perimeter.describe()}")
@@ -216,9 +239,10 @@ def pull(
     merge: Annotated[
         bool, typer.Option("--merge", help="Keep the planning changes not yet pushed to Jira and pull anyway.")
     ] = False,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Adds a new version of the stream with the updates from Jira (the latest version is never touched)."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors(), open_client(settings) as client:
         result = pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
     _print_pull(result, console)
@@ -272,10 +296,11 @@ def push(
             "--yes", help="With --apply: do not ask for confirmation, unless issues are blocked, late or at risk."
         ),
     ] = False,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Writes the planning of the latest .gan to Jira: preview first, then --apply. Due dates, Target start/end,
     Start Date and remaining estimate only."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors(), open_client(settings) as client:
         preview = preview_push(slug, client=client, settings=settings, today=clock.now().date())
         _print_push_preview(preview, console)
@@ -333,9 +358,10 @@ def status(
     baseline: Annotated[
         str | None, typer.Option("--baseline", help='Baseline to compare with; by default the latest "Week" one.')
     ] = None,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Writes the progress report of the latest version: ready this week, slips, blocked, at risk, upcoming."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         result = status_report(slug, settings=settings, now=clock.now(), baseline=baseline)
     s = result.summary
@@ -360,9 +386,10 @@ def open_command(
         list[str] | None,
         typer.Argument(help="Streams (slug) or .gan files; every stream of the streams folder by default."),
     ] = None,
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Opens each Gantt in its own GanttProject instance, to look at several at the same time (macOS)."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         found = resolve_targets(StreamStore(settings.streams_dir), targets or [])
         launched = open_in_ganttproject(found, settings.ganttproject_app)
@@ -377,20 +404,54 @@ def open_command(
 def view(
     targets: Annotated[
         list[str] | None,
-        typer.Argument(help="Streams (slug) or .gan files; every stream of the streams folder by default."),
+        typer.Argument(
+            help="Streams (slug) or .gan files, or one folder: its .gan files, without pull or push. "
+            "Every stream of the streams folder by default."
+        ),
     ] = None,
-    port: Annotated[int, typer.Option(help="Local port of the viewer (127.0.0.1 only).")] = 8765,
+    port: Annotated[
+        int | None,
+        typer.Option(help="Local port of the viewer (127.0.0.1 only); the first free one from 8765 by default."),
+    ] = None,
     browser: Annotated[bool, typer.Option("--browser/--no-browser", help="Open the page in the browser.")] = True,
+    streams_dir: StreamsDir = None,
 ) -> None:
-    """Shows the Gantts in the browser, one tab each, refreshed as soon as a file is saved; PULL and PUSH buttons."""
+    """Shows the Gantts in the browser, one tab each, refreshed as soon as a file is saved; PULL and PUSH buttons.
+
+    Next to the viewers already running, never touching them: one that already shows the same files is opened."""
     import webbrowser
 
+    from jira_gantt.viewer import discovery
     from jira_gantt.viewer.server import PushPlan, RunOutput, Viewer, make_server, serve
 
-    settings = _settings()
+    args = targets or []
+    folder = Path(args[0]) if len(args) == 1 and Path(args[0]).is_dir() else None
+    if folder is None and any(Path(arg).is_dir() for arg in args):
+        _fail("a folder is shown alone: `jira-gantt view <folder>`")
+    if folder is None:
+        settings = _settings(streams_dir)
+    else:
+        try:
+            settings = _with_streams_dir(load_settings(), streams_dir)
+        except ConfigError:  # the files of a folder need no Jira
+            settings = _with_streams_dir(Settings(jira_url=""), streams_dir)
     store = StreamStore(settings.streams_dir)
     with _errors():
-        found = resolve_targets(store, targets or [])
+        found = resolve_folder(store, folder) if folder else resolve_targets(store, args)
+
+    if port is None:
+        running = discovery.running_viewers()
+        same = discovery.showing(running, folder, [target.path for target in found])
+        if same is not None:
+            console.print(f"Already shown by the viewer on {same.url} (process {same.pid}): opened there.")
+            if browser:
+                webbrowser.open(same.url)
+            return
+        for info in running:
+            console.print(f"  viewer running on {info.url}: {info.folder or 'streams and files'}")
+        port = discovery.free_port()
+        if port is None:
+            _fail(f"no free port from {discovery.PORTS.start} to {discovery.PORTS.stop - 1}: use --port")
 
     def pull_from_browser(slug: str, merge: bool) -> str:
         with open_client(settings) as client:
@@ -413,6 +474,8 @@ def view(
         console.print(f"  [bold]Check the push log:[/bold] {result.latest_log}")
         return RunOutput(_captured(lambda out: _print_push_result(result, out)), ok=not result.failed)
 
+    jira = folder is None  # the files of a folder are never pulled or pushed
+
     def edit_from_browser(target: Target) -> None:
         open_in_ganttproject([target], settings.ganttproject_app)
         console.print(f"[bold]{target.label}[/bold]: opened in GanttProject from the browser")
@@ -420,13 +483,14 @@ def view(
     viewer = Viewer(
         found,
         store,
-        pull=pull_from_browser,
+        pull=pull_from_browser if jira else None,
         today=clock.today,
-        push_preview=preview_from_browser,
-        push_apply=push_from_browser,
+        push_preview=preview_from_browser if jira else None,
+        push_apply=push_from_browser if jira else None,
         edit=edit_from_browser,
         open_files=lambda: open_files(settings.ganttproject_app),
         now=clock.now,
+        folder=folder,
     )
     try:
         server = make_server(viewer, port)
@@ -436,7 +500,8 @@ def view(
     url = f"http://127.0.0.1:{server.server_port}/"
     for target in found:
         console.print(f"  [bold]{target.label}[/bold]: {target.path}")
-    console.print(f"Viewer on {url} — the tabs refresh when a file is saved. Ctrl+C to stop.")
+    shown = f" (files of {folder}: no pull or push)" if folder else ""
+    console.print(f"Viewer on {url}{shown} — the tabs refresh when a file is saved. Ctrl+C to stop.")
     if browser:
         webbrowser.open(url)
     try:
@@ -446,9 +511,9 @@ def view(
 
 
 @app.command("versions")
-def versions(slug: Annotated[str, typer.Argument(help="Stream identifier.")]) -> None:
+def versions(slug: Annotated[str, typer.Argument(help="Stream identifier.")], streams_dir: StreamsDir = None) -> None:
     """Lists the versions of a stream: date, origin, tasks, baselines and pushes to Jira."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         infos = list_versions(StreamStore(settings.streams_dir), slug)
     for info in infos:
@@ -465,9 +530,10 @@ def versions(slug: Annotated[str, typer.Argument(help="Stream identifier.")]) ->
 def rollback_version(
     slug: Annotated[str, typer.Argument(help="Stream identifier.")],
     version: Annotated[str, typer.Argument(help="Version to go back to, e.g. v003.")],
+    streams_dir: StreamsDir = None,
 ) -> None:
     """Adds a new version identical to an older one: nothing is deleted."""
-    settings = _settings()
+    settings = _settings(streams_dir)
     with _errors():
         result = rollback(StreamStore(settings.streams_dir), slug, version, clock.now())
     console.print(f"{result.version.label} created as a copy of {version}: {result.version.gan}")
