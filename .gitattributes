@@ -1,0 +1,2 @@
+# Line feeds everywhere, Windows included: snapshots, templates and the viewer page are compared byte by byte
+* text=auto eol=lf

@@ -84,7 +84,8 @@ class UnexportedChangesError(StreamError):
         more = f" (and {len(changes) - 10} more)" if len(changes) > 10 else ""
         super().__init__(
             f"the latest .gan has planning changes not written to Jira: {listed}{more}. "
-            "Run `jira-gantt push` first, or `jira-gantt pull --merge` to keep them in the new version"
+            "Run `jira-by-ganttproject push` first, or `jira-by-ganttproject pull --merge` to keep them in the new "
+            "version"
         )
 
 

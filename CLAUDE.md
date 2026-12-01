@@ -8,6 +8,15 @@ in 3.3: verified on 2026-10-28, a `<slug>-latest.gan` (baselines, custom columns
 without errors. Several independent instances (`open -n -a GanttProject --args <file>`) open their file at
 start-up without problems (verified 2026-10-29): this is what `jira-gantt open` does.
 
+**Platforms** (decided on 2026-12-01): macOS, Linux and Windows. Developed and tried by hand on macOS; the CI
+(`.github/workflows/tests.yml`) runs lint, mypy and the tests on all three. GanttProject is found where it is installed
+by default (`services/launch.py`, `default_app`: `/Applications/GanttProject.app`; `ganttproject` on the PATH, or under
+`/opt` or `/usr/share`; `%ProgramFiles%\GanttProject*\ganttproject.exe`), or set in `JIRA_GANTT_GANTTPROJECT_APP`.
+On Linux and Windows every instance is a new detached process; the running instances are read with psutil on every
+system. `<slug>-latest.gan` is a symbolic link: where links cannot be made (Windows without Developer Mode) the run
+ends with a warning, and `open` and `view` take the latest version file directly. Starting a real GanttProject on
+Linux and Windows is not verified yet.
+
 # Language
 
 - **The project language is English**: code, identifiers, docstrings, comments, tests, documentation, CLI commands and
@@ -22,6 +31,11 @@ start-up without problems (verified 2026-10-29): this is what `jira-gantt open` 
   accepted when reading; new files are always written in English.
 
 # Purpose
+
+The project is **Jira by GanttProject** (`jira-by-ganttproject`, as on GitHub, renamed on 2026-12-01): the command is
+`jira-by-ganttproject`, with `jira-gantt` kept as its short name. What was saved before the rename keeps the old name,
+so nothing breaks: the package `jira_gantt`, the `JIRA_GANTT_*` variables, the keyring service `jira-gantt` (saved
+tokens) and the `[jira-gantt]` markers of the notes in the `.gan` files.
 
 The application **follows project streams**. A **stream** (or topic) is a line of work the team carries on over time,
 made of a set of Jira epics or tickets: for example "Digital signature" or "Archive migration".
@@ -115,7 +129,7 @@ tasks, notes and colors. Therefore:
 | – | New version of an existing stream from Jira, merged with the latest one; list of versions; rollback | `pull [--merge]`, `versions`, `rollback` | done (2026-10-26) |
 | – | Push of dates and estimates to Jira, with preview, confirmation and log | `push [--apply] [--yes]` | done (2026-10-26) |
 | – | Automatic weekly baselines; progress report for PMs (ready this week, slips against a baseline, blocked, flagged, suspended, at risk, ending in two weeks, SPI and forecast end per epic, chronic slips, critical path) | `status [--baseline]` | done (2026-10-26) |
-| – | Several Gantts at the same time: one GanttProject instance per stream (macOS) | `open [SLUG\|PATH…]` | done (2026-10-29) |
+| – | Several Gantts at the same time: one GanttProject instance per stream (macOS, Linux, Windows) | `open [SLUG\|PATH…]` | done (2026-10-29) |
 | – | The tree follows Jira at every pull (moves, removals, incomplete reads stop the pull); the push writes the epic of the stories moved by hand | `pull`, `push` | done (2026-11-11) |
 | – | Browser viewer, read-only, one tab per Gantt, refreshed at once when a file is saved (watch + Server-Sent Events), several baselines at once, each (but "Stream created") with a **×** deleting it from the latest version after a confirmation; an **All streams** tab, the last one (`services/global_view.py`, decided on 2026-11-16): every stream of the page in one Gantt, one row per stream (SPI and forecast end in its tooltip) with its tasks below, sub-tasks collapsed at first, the baselines of each stream kept apart and chosen from a tree, one branch per stream (up to 4 per stream, by default its latest weekly one; each bar compared only with the baselines of its stream), every resource merged by name with the load summed over the streams (cross-stream overload), the column layout a browser preference, PULL there pulling every stream one after the other (one that stops does not stop the others); an **Open** button listing the streams of the streams folder (`GET /api/streams`), one added as a new tab (`POST /api/open`) and to All streams; a **×** on every stream tab (or Delete) closing it (`POST /api/gantts/<i>/close`; never All streams nor the last stream; the tab keeps its index on the server, so Open shows it again); **Open**, **PULL** (light blue `#039BE5`) and **PUSH** (red `#E53935`) attached, tinted as the table rows; **PULL** and **PUSH** buttons per stream (the push in two steps: preview, then writing after a confirmation; both show the output of the CLI in a panel, with Copy), **To do** button (I) hiding the closed issues, ready and released (Approved, Done, Released…) with what is below them; **Under review** button (U) showing only the tickets in review (test and validation), with their ancestors dimmed; **Critical** button (C) showing only the critical path (critical bars outlined, their links drawn thicker); the three filters grouped, each filled with its color when on (To do blue, Under review purple); **⊟ Collapse all** and **⊞ Expand all** (`<` and `>`, decided on 2026-11-27) on the tasks and on the people in Resources, remembered per file, and Alt+click on a caret collapsing or expanding its whole branch; the testing phase of an issue in review on its bar (development green, wait dashed, test purple); SPI and forecast end of the stream in the status bar and of each epic in its name tooltip; a red flag ⚑ before the name of flagged tickets. Fills the window; the columns of the GanttProject table (`<view id="gantt-chart">`: order, names, widths; the others can be added), resizable and scrolling horizontally on their own; every bar shows its Jira ID and % complete (the Day zoom widens the days so they fit). Sorting by column inside the hierarchy (Shift+click for more columns), a filter field per column (text contains/`=`/`!`; numbers `>5`, `2..5`; dates `2026-10`, `a..b`; ancestors kept, dimmed), Tasks / Resources switch (resource load per working day like GanttProject: under 100%, 100%, overloaded), **Edit in GanttProject** button (the latest version only, one instance per file: confirmation only if a running GanttProject instance was started on that file, read from the running processes); table rows tinted with the **status color** (decided on 2026-11-18: the color of the bar without the alerts, `status_color` in `gan/colors.py`; red and orange, blocked, late or behind schedule, show only on the bar and on the **Jira ID** cell, which is tinted more strongly, so the status always shows; the accent at the start of the row keeps the status color); a **Legend** button in the status bar (or L) opening the explanation of every color and sign (`js/legend.js`) (a flat, light tint, 10% in the light theme and 16% in the dark one, and a 3px accent on the left; every text stays at least 4.5:1, WCAG AA); columns moved by dragging the headers (or Alt+←/→), resized and shown/hidden: **saved in the task table of the latest `.gan`**, so GanttProject shows the same (older versions: in the browser only); sort, filters and mode remembered per file in the browser. **On a folder** (`view <folder>`, decided on 2026-11-27): one tab per `.gan` at its top level (not below), named after the file, plus **All files**; never pulled or pushed (no PULL or PUSH, and no Jira configuration needed); a `.gan` that appears in the folder becomes a tab by itself; Open lists the files of the folder. **Several viewers side by side**: every viewer answers `GET /api/info` (port, process, folder, files shown); a new one probes ports 8765–8784 (`viewer/discovery.py`) and, without touching the running ones, opens the browser on the one already showing the same folder or files, otherwise starts on the first free port (`--port` forces one) | `view [SLUG\|PATH…\|FOLDER] [--port] [--no-browser]` | done (2026-10-29) |
 
@@ -132,16 +146,17 @@ tasks, notes and colors. Therefore:
 | Working days | **holidays** (`holidays.country_holidays("IT", language="en_US")`) |
 | Topological order and cycles | `graphlib.TopologicalSorter` (standard library) |
 | Differences report | **Jinja2** (templates in `src/jira_gantt/resources/templates/`) |
-| Tests | **pytest**, **syrupy** (snapshots of the `.gan` files), pytest-cov; **Playwright** for the viewer page, driving the Google Chrome installed on the Mac (`channel="chrome"`: no browser download; the tests are skipped without Chrome) |
+| Tests | **pytest**, **syrupy** (snapshots of the `.gan` files), pytest-cov; **Playwright** for the viewer page, driving the Google Chrome installed on the machine (`channel="chrome"`: no browser download; the tests are skipped without Chrome); **GitHub Actions** on macOS, Ubuntu and Windows (`.github/workflows/tests.yml`) |
 | Viewer page | plain HTML, CSS and **ES modules** in `resources/viewer/` (no framework, no CDN: works offline), served by the viewer server under `/static/` |
 | Quality | **ruff** (lint and formatting), **mypy** |
 | Our MCP server (phase 2) | **FastMCP**, included in the Python `mcp` SDK |
 | REST API (phase 3) | **FastAPI** (generated OpenAPI, same Pydantic models), SSE for long operations |
 | Jira access | **httpx**: our own REST v2 client, with only the allowed endpoints (reads, plus writing dates and estimates on pust) |
 | Jira client tests | **respx** (fakes httpx responses: no real Jira calls in tests) |
-| Jira token storage | **keyring**, which uses the Keychain on macOS |
+| Jira token storage | **keyring**: the Keychain on macOS, the Credential Manager on Windows, the Secret Service on Linux |
+| Running GanttProject instances | **psutil** (command lines of the processes, on every system) |
 
-- A bash script, if needed, only calls `uv run jira-gantt <command>`.
+- A bash script, if needed, only calls `uv run jira-by-ganttproject <command>`.
 
 # Architecture: one core, three entry points
 
@@ -156,7 +171,7 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
   core, which never imports Typer, FastMCP or FastAPI.
 - Every feature starts as a **service function** with Pydantic models as input and output, tested with pytest. Then it
   is exposed from the entry points that need it, without duplicating it.
-- **Phase 1, CLI**: single entry point, `uv run jira-gantt <command>`. The core reads Jira itself (`jira/` package) and
+- **Phase 1, CLI**: single entry point, `uv run jira-by-ganttproject <command>`. The core reads Jira itself (`jira/` package) and
   saves what it downloaded in the version's `.export.json`: it is the snapshot of the read, and the push uses it to
   find out what changed in the `.gan`.
 - **Phase 2, MCP server**: the same services become tools Claude calls directly (e.g. `fetch_from_jira`,
@@ -173,16 +188,21 @@ core jira_gantt/        ──┼── MCP server (FastMCP)     phase 2   jira_
 
 ```
 .
-├── pyproject.toml              PEP 621: metadata, dependencies, [project.scripts] jira-gantt = "jira_gantt.cli:app",
+├── pyproject.toml              PEP 621: metadata (project `jira-by-ganttproject`), dependencies, [project.scripts]
+│                               jira-by-ganttproject and jira-gantt (the short name) = "jira_gantt.cli:app",
 │                               [dependency-groups] dev, ruff, mypy, pytest and coverage configuration
 ├── uv.lock                     locked dependencies (in the repository)
 ├── .python-version             3.13 (read by uv)
-├── README.md                   installation and usage
+├── README.md                   what it is, screenshots, use cases, installation, quick start (for newcomers)
 ├── CHANGELOG.md                Keep a Changelog, SemVer versions
 ├── .gitignore                  .venv/, __pycache__/, caches, .coverage, .env, streams/
 ├── .env.example                configuration variables, no secrets (the real .env is ignored by git)
 ├── CLAUDE.md
-├── docs/                       jira-access.md
+├── docs/                       the user guide, one .md per topic (README.md is its index), jira-access.md;
+│                               images/ (screenshots) and demo/streams/ (made-up demo streams, committed),
+│                               both generated by scripts/screenshots.py
+├── scripts/                    screenshots.py: the demo streams on the fake Jira of the tests, and the screenshots
+├── .github/workflows/          tests.yml: lint, mypy and pytest on macOS, Ubuntu and Windows
 ├── src/
 │   └── jira_gantt/
 │       ├── __init__.py         __version__
@@ -241,23 +261,22 @@ Conventions:
 
 ```bash
 uv sync                                    # creates the environment and installs the locked dependencies
-uv run jira-gantt token set                # asks for the token (hidden input) and saves it in the Keychain
-uv run jira-gantt token check              # tries the token on /rest/api/2/myself, without showing it
-uv run jira-gantt stream create "Digital signature" --ticket PROJ-12,PROJ-40   # and/or --jql "…" (repeatable); [--slug] [--description] [--start-date YYYY-MM-DD] [--streams-dir PATH]
+uv run jira-by-ganttproject token set                # asks for the token (hidden input) and saves it in the Keychain
+uv run jira-by-ganttproject token check              # tries the token on /rest/api/2/myself, without showing it
+uv run jira-by-ganttproject stream create "Digital signature" --ticket PROJ-12,PROJ-40   # and/or --jql "…" (repeatable); [--slug] [--description] [--start-date YYYY-MM-DD] [--streams-dir PATH]
 # --streams-dir PATH on every stream command (stream …, pull, push, status, versions, rollback, open, view): the folder of the streams
 # instead of JIRA_GANTT_STREAMS_DIR or ./streams; a stream created there is found only with the same option (decided on 2026-11-27)
-uv run jira-gantt stream show digital-signature           # perimeter, exclusions and their history
-uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "…"   # stream remove … / exclude KEY… / include KEY…
-uv run jira-gantt pull digital-signature [--merge]   # reads Jira and adds a version (stops on changes not yet pushed)
-uv run jira-gantt versions digital-signature  # versions with date, origin, tasks, baselines, pushes
-uv run jira-gantt rollback digital-signature v003   # adds a new version identical to v003
-uv run jira-gantt status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
-uv run jira-gantt open [digital-signature …]  # each Gantt in its own GanttProject instance; every stream by default
-uv run jira-gantt view [digital-signature …]  # browser viewer on http://127.0.0.1:8765 (or the next free port), one tab each, PULL and PUSH buttons; Ctrl+C stops it
-uv run jira-gantt view ~/plans                # every .gan of a folder, one tab each, no pull or push; next to the viewers already running
-uv run jira-gantt verify streams/digital-signature/history/digital-signature-v001-2026-10-22.gan   # well-formedness and XSD
-uv run jira-gantt push digital-signature      # preview towards Jira of the latest version (no writes)
-uv run jira-gantt push digital-signature --apply   # writes dates and estimates, after confirmation
+uv run jira-by-ganttproject stream show digital-signature           # perimeter, exclusions and their history
+uv run jira-by-ganttproject stream add digital-signature -t PROJ-50 --jql "…"   # stream remove … / exclude KEY… / include KEY…
+uv run jira-by-ganttproject pull digital-signature [--merge]   # reads Jira and adds a version (stops on changes not yet pushed)
+uv run jira-by-ganttproject versions digital-signature  # versions with date, origin, tasks, baselines, pushes
+uv run jira-by-ganttproject rollback digital-signature v003   # adds a new version identical to v003
+uv run jira-by-ganttproject status digital-signature [--baseline "Week 2026-W43"]   # progress report: status-YYYY-MM-DD.md
+uv run jira-by-ganttproject open [digital-signature …]  # each Gantt in its own GanttProject instance; every stream by default
+uv run jira-by-ganttproject view [digital-signature …]  # browser viewer on http://127.0.0.1:8765 (or the next free port), one tab each, PULL and PUSH buttons; Ctrl+C stops it
+uv run jira-by-ganttproject view ~/plans                # every .gan of a folder, one tab each, no pull or push; next to the viewers already running
+uv run jira-by-ganttproject push digital-signature      # preview towards Jira of the latest version (no writes)
+uv run jira-by-ganttproject push digital-signature --apply   # writes dates and estimates, after confirmation
 uv run python -m jira_gantt --help         # same as the jira-gantt command
 uv run pytest                              # tests (--snapshot-update only for intended changes)
 uv run pytest --cov=jira_gantt             # coverage
@@ -293,7 +312,7 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
   file overwrite each other's saves).
 - **The `.gan` is the source of truth**: Jira data contradicting the plan in the `.gan` never changes it; it goes into
   the report.
-- **The Jira token lives only in the macOS Keychain**, through `keyring`. Never in the repository, in `export.json`, in
+- **The Jira token lives only in the system keyring** (the macOS Keychain, the Windows Credential Manager, the Linux Secret Service), through `keyring`. Never in the repository, in `export.json`, in
   `.env`, in logs, in error messages or on the command line. Claude does not read it and does not print it.
 - **Never overwrite or delete** files in `streams/`: every run adds a new version of the stream. The only exceptions
   are `stream.toml`, the definition of the stream (perimeter and workflow), rewritten atomically, and
@@ -302,6 +321,10 @@ uv run ruff check --fix . && uv run ruff format . && uv run mypy src
   is the "Jira ID" column.
 - Every `.gan` produced must pass validation against `ganttproject-3.4.xsd` before it is delivered.
 - Missing Jira values (estimates) are never invented: they are proposed to the user and marked in "Estimate source".
+- **The user guide follows the code**: a feature added or changed updates its page in `docs/` (and the README when it
+  is a highlight); a viewer change that shows on screen regenerates the screenshots and the demo
+  (`uv run python scripts/screenshots.py docs/images --demo docs/demo/streams`). The demo and the screenshots are made
+  up from scratch on the fake Jira: never real data.
 - **No reference to the organisation** in the repository files (URLs, hosts, real ticket keys): examples use
   `https://jira.example.com` and fictitious keys such as `PROJ-123`. Real data lives only in `.env` and `streams/`,
   both ignored by git.
@@ -383,5 +406,5 @@ The project calls Jira **itself**, with its own REST client.
 
 1. **Jira URL**: copy `.env.example` to `.env` and set `JIRA_GANTT_JIRA_URL`.
 2. **Network**: Jira reachable (VPN on, if needed).
-3. **Token**: on Jira, Profile → Personal Access Tokens → Create token; then `uv run jira-gantt token set`.
-4. **Check**: `uv run jira-gantt token check` must answer with your name.
+3. **Token**: on Jira, Profile → Personal Access Tokens → Create token; then `uv run jira-by-ganttproject token set`.
+4. **Check**: `uv run jira-by-ganttproject token check` must answer with your name.

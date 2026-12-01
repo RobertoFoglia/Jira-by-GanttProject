@@ -78,3 +78,10 @@ def test_view_starts_next_to_another_viewer(plans: Path, monkeypatch: pytest.Mon
 def test_a_folder_is_shown_alone(plans: Path) -> None:
     result = runner.invoke(app, ["view", str(plans), "digital-signature", "--no-browser"])
     assert result.exit_code == 1 and "a folder is shown alone" in result.output
+
+
+def test_view_of_streams_needs_no_jira(plans: Path, store: StreamStore, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(discovery, "running_viewers", lambda ports=discovery.PORTS: [])
+    result = runner.invoke(app, ["view", "--streams-dir", str(store.root), "--no-browser"])
+    assert result.exit_code == 0, result.output  # PULL and PUSH ask for the Jira URL when pressed
+    assert "digital-signature" in result.output and "Viewer on" in result.output

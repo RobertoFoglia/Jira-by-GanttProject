@@ -32,7 +32,8 @@ def resolve_targets(store: StreamStore, args: list[str]) -> list[Target]:
     else:
         targets = [_from_slug(store, slug) for slug in store.slugs() if store.versions(slug)]
         if not targets:
-            raise StreamError(f"no stream with versions in {store.root}: create one with `jira-gantt stream create`")
+            create = "`jira-by-ganttproject stream create`"
+            raise StreamError(f"no stream with versions in {store.root}: create one with {create}")
     return _unique(targets)
 
 
@@ -54,7 +55,7 @@ def _unique(targets: list[Target]) -> list[Target]:
 
 
 def _is_path(arg: str) -> bool:
-    return arg.endswith(".gan") or "/" in arg
+    return arg.endswith(".gan") or "/" in arg or "\\" in arg or Path(arg).is_absolute()
 
 
 def _from_slug(store: StreamStore, slug: str) -> Target:
@@ -62,7 +63,9 @@ def _from_slug(store: StreamStore, slug: str) -> Target:
         raise StreamError(f"stream '{slug}' does not exist in {store.root}")
     latest = store.latest(slug)
     link = store.latest_link(slug)
-    path = link if link.is_symlink() and link.exists() else latest.gan
+    # the link only while it points to the latest version (where links cannot be made it may be older, or missing)
+    current = link.is_symlink() and link.exists() and link.resolve() == latest.gan.resolve()
+    path = link if current else latest.gan
     return Target(path.absolute(), latest.label, slug)
 
 

@@ -14,3 +14,5 @@ build/
 .idea/
 .vscode/
 streams/
+# the demo streams of the docs: made up from scratch, no real data (`scripts/screenshots.py`)
+!docs/demo/streams/

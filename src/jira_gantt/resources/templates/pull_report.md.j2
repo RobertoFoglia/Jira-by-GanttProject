@@ -135,7 +135,7 @@ Same task, same dates, notes, dependencies and allocations: only its parent chan
 
 ## Moved by hand in the Gantt, kept ({{ s.kept_moves | length }})
 
-The `.gan` wins: `jira-gantt push` writes the epic to Jira (sub-tasks must be moved by hand on Jira).
+The `.gan` wins: `jira-by-ganttproject push` writes the epic to Jira (sub-tasks must be moved by hand on Jira).
 
 {% for key, gantt, jira, both in s.kept_moves %}
 - {{ key }}: under {{ gantt }} in the Gantt, under {{ jira }} on Jira{% if both %} (moved on Jira too: the push overwrites it){% endif %}

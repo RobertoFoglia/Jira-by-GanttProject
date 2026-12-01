@@ -8,10 +8,11 @@ from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.pull import pull_stream
 from jira_gantt.services.streams import StreamError, StreamStore
 from jira_gantt.services.targets import resolve_folder, resolve_targets
-from tests.conftest import NOW
+from tests.conftest import NOW, requires_symlinks
 from tests.unit.test_pull import LATER
 
 
+@requires_symlinks
 def test_a_slug_is_the_latest_link(store: StreamStore) -> None:
     [target] = resolve_targets(store, ["digital-signature"])
     assert target.path == store.latest_link("digital-signature").absolute()
@@ -30,6 +31,7 @@ def test_no_arguments_means_every_stream_with_versions(store: StreamStore) -> No
     assert [t.slug for t in resolve_targets(store, [])] == ["digital-signature"]
 
 
+@requires_symlinks
 def test_the_same_file_is_listed_once(store: StreamStore) -> None:
     link = store.latest_link("digital-signature")
     targets = resolve_targets(store, ["digital-signature", str(link), str(link.resolve())])
@@ -61,6 +63,7 @@ def test_only_the_latest_version_is_editable(store: StreamStore, client: JiraCli
     assert resolve_targets(store, [str(outside)])[0].editable  # a file of the user, outside the streams
 
 
+@requires_symlinks
 def test_a_folder_is_every_gan_at_its_top_level(store: StreamStore, tmp_path: Path) -> None:
     gan = store.latest("digital-signature").gan.read_bytes()
     folder = tmp_path / "plans"

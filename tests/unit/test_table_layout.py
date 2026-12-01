@@ -12,6 +12,7 @@ from jira_gantt.services.table_layout import StaleFileError, save_columns
 from jira_gantt.services.targets import resolve_targets
 from jira_gantt.services.versions import planning_state
 from jira_gantt.services.view import revision
+from tests.conftest import requires_symlinks
 from tests.unit.test_pull import LATER, edit_by_hand
 
 LAYOUT = [("tpc2", 120), ("tpd3", 300), ("tpc0", 90), ("tpd4", 100)]
@@ -29,6 +30,7 @@ def without_view(path: Path) -> bytes:
     return etree.tostring(root)
 
 
+@requires_symlinks
 def test_the_latest_version_gets_the_table_and_nothing_else(store: StreamStore) -> None:
     [target] = resolve_targets(store, ["digital-signature"])
     file = store.latest("digital-signature").gan

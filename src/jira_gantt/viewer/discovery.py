@@ -1,7 +1,8 @@
 """The viewers already running on this machine, found by asking `GET /api/info` on the ports of the range.
 
 Nothing is written and the running viewers are not touched: a GET on each port, and a bind closed at once to find a
-free one. So `jira-gantt view` starts next to the others, or points at the one that already shows the same files.
+free one. So `jira-by-ganttproject view` starts next to the others, or points at the one that already shows the same
+files.
 """
 
 import http.client

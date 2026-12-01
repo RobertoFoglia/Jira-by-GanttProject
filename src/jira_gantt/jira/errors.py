@@ -7,13 +7,13 @@ class JiraError(Exception):
 
 class TokenMissingError(JiraError):
     def __init__(self) -> None:
-        super().__init__("No Jira token in the Keychain: run `jira-gantt token set`.")
+        super().__init__("No Jira token in the system keyring: run `jira-by-ganttproject token set`.")
 
 
 class TokenRejectedError(JiraError):
     def __init__(self) -> None:
         super().__init__(
-            "Jira rejected the token (expired or revoked?): create a new one and run `jira-gantt token set`."
+            "Jira rejected the token (expired or revoked?): create a new one and run `jira-by-ganttproject token set`."
         )
 
 

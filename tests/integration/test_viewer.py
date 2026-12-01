@@ -256,7 +256,7 @@ def test_a_folder_viewer_shows_its_files_without_pull_or_push(folder_viewer: Vie
     assert call(folder_viewer, "/api/gantts/1/close", data={}, **token)[0] == 200
     assert [f["open"] for f in call(folder_viewer, "/api/streams")[1]] == [True, False]
     assert call(folder_viewer, "/api/open", data={"slug": "b.gan"}, **token)[1] == {"index": 1}  # the same tab again
-    for wrong in ("digital-signature", "../b.gan", ""):
+    for wrong in ("digital-signature", "../b.gan", "..\\b.gan", ""):
         assert call(folder_viewer, "/api/open", data={"slug": wrong}, **token)[0] == 400, wrong
     assert call(folder_viewer, "/api/open", data={"slug": "missing.gan"}, **token)[0] == 404
 

@@ -1,99 +1,169 @@
-# jira-gantt
+# Jira by GanttProject
 
-Follows **project streams**: sets of Jira epics or tickets the team carries on over time. Each stream is represented by
-a GanttProject 3.4 `.gan` file, which evolves through successive versions (`v001`, `v002`, …).
+**Plan your Jira projects in a real Gantt chart, track them week by week, and write the plan back to Jira.**
+
+[![tests](https://github.com/RobertoFoglia/Jira-by-GanttProject/actions/workflows/tests.yml/badge.svg)](https://github.com/RobertoFoglia/Jira-by-GanttProject/actions/workflows/tests.yml)
+![macOS | Linux | Windows](https://img.shields.io/badge/platform-macOS%20%7C%20Linux%20%7C%20Windows-informational)
+![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)
+
+Jira is great at tracking issues and poor at planning them. Jira by GanttProject turns a set of Jira epics or
+tickets into a [GanttProject](https://www.ganttproject.biz/) chart: the hierarchy, dependencies, estimates, statuses
+and people come from Jira, while dates and durations are planned in the Gantt. Every week a new version records what
+changed, baselines show what slipped, and the dates you decide go back to Jira.
+
+![The viewer: a stream with its baselines, a ticket in review, a flagged ticket and a slipping story](docs/images/viewer-tasks.png)
+
+## Why you might like it
+
+- **The Gantt is the plan, Jira is the tracker.** New issues, statuses, assignees and moves in the tree flow in from
+  Jira; your planning is never overwritten. When Jira disagrees (a new estimate, a due date), you get a report, not
+  a surprise.
+- **Every pull is a new version.** Nothing is ever overwritten: `v001`, `v002`, … each with its Jira snapshot and a
+  readable report of what changed. Roll back whenever you like.
+- **See slips at a glance.** Weekly baselines under each bar: red when a task now ends later, green when earlier.
+  Schedule index (SPI), forecast end, chronic slips and the critical path, computed for you.
+- **Colors that mean something.** Every bar shows the status of its issue (to do, in progress, in review, done), and
+  turns red or orange only when it needs you: blocked, late or falling behind.
+- **A browser viewer GanttProject does not have.** Several baselines at once, all your streams in one chart, people
+  overloaded across projects, filters for what is in review or critical, and one-click pull and push.
+- **Safe by design.** The Jira token stays in your system keyring. Jira is written only by `push`, only for planning
+  fields (dates, estimates, assignee, epic), and always after a preview you confirm.
+
+## GanttProject instead of the Jira timeline
+
+The Jira timeline is fine for a picture of the epics. To actually plan, you need a real Gantt:
+
+| | Jira timeline | GanttProject + Jira by GanttProject |
+|---|---|---|
+| Change dates and durations | issue by issue, through the issue screen or the timeline bars of epics | **drag any bar, or type the date**: the successors move with it |
+| Update % complete | not a planning field: derived from statuses or time tracking | **type it in the task**: the remaining estimate follows at the next push |
+| Dependencies | "blocks" links, with no lag or type | finish-to-start, start-to-start, finish-to-finish, start-to-finish, **with lag** |
+| Baselines | none | **as many as you like**, weekly ones automatically; red and green under each bar |
+| Critical path, SPI, forecast end | no | **computed for you** |
+| Load of each person | no | **per day, across every stream**: overloads in red |
+| Tasks that are not issues | no | milestones and tasks of your own, kept only in the plan |
+| What-if planning | every change is live on Jira at once | **plan freely in the file**, then push when you are happy |
+| Works offline | no | **yes**: the plan is a file on your machine |
+| History | the issue history | **one version per pull**, every one kept, with a readable report |
+| Cost | the timeline comes with Jira; Gantt apps for Jira are usually paid per user | **free**: GanttProject is free and open source, this tool is free too, and nothing is installed on Jira |
+
+Replanning becomes a matter of seconds: drag the bars, fix a percentage, move a story to another epic, save. When the
+plan is right, one `push` writes the new dates, estimates, assignees and epics to Jira, after showing you exactly
+what will change. And nothing has to be installed or paid for on the Jira side: a personal access token is enough.
+
+## Try it in one minute, without Jira
+
+The repository ships two made-up streams, so you can look around before connecting anything:
+
+```bash
+git clone https://github.com/RobertoFoglia/Jira-by-GanttProject.git
+cd Jira-by-GanttProject
+uv sync
+uv run jira-by-ganttproject view --streams-dir docs/demo/streams
+```
+
+Your browser opens on the demo: *Customer portal* and *Data platform migration*, two weeks into the work.
+
+## What it looks like
+
+| | |
+|---|---|
+| ![All streams](docs/images/viewer-all-streams.png) **All streams in one chart**: one row per stream, its tasks below. | ![Resources](docs/images/viewer-resources.png) **Who is overloaded**: the load of each person, summed over every stream. |
+| ![Push preview](docs/images/viewer-push-preview.png) **Push with a preview**: exactly what would change on Jira, field by field, before anything is written. | ![Legend](docs/images/viewer-legend.png) **A legend for every color and sign**, one key away (L). |
+| ![Under review](docs/images/viewer-under-review.png) **What is in test**: development, the wait and the test on the same bar. | ![Dark theme](docs/images/viewer-dark.png) **Light and dark themes.** |
+
+## Use cases
+
+**The weekly status meeting.** On Monday morning run `pull` for your stream. The new version takes in what happened
+on Jira, the terminal lists what is late, blocked, flagged or at risk, and a weekly baseline is added on its own.
+`status` writes a progress report for the project managers: ready this week, slipped, ahead, ending soon, SPI per
+epic and the critical path.
+
+**Planning a release across teams.** Create one stream per line of work, plan them in GanttProject, then open the
+viewer: the *All streams* tab puts them side by side, and *Resources* shows that the same person is booked at 300% in
+week 47. Move the work in the Gantt and `push` the new dates to Jira.
+
+**Keeping the test phase visible.** A ticket in review shows development, the wait for the test and the test itself
+on one bar. Set "Test planned on" and "Test days" in GanttProject: the next pull ends the bar with the test, and the
+push writes the right due date.
+
+**Looking at plans that are not on Jira.** Point the viewer at any folder of `.gan` files:
+`view ~/plans/new-product`. Each file becomes a tab, colored from its status, dates and % complete, with no Jira
+connection at all.
+
+## How it works
+
+```mermaid
+flowchart LR
+    J[(Jira)] -- "stream create / pull<br/>(read only)" --> V["versions of the stream<br/>v001, v002, … .gan"]
+    V -- "open, plan by hand" --> G[GanttProject]
+    G -- "save" --> V
+    V -- "view" --> B[Browser viewer]
+    V -- "push: preview, then --apply<br/>(dates, estimates, assignee, epic)" --> J
+```
+
+1. **Define a stream** once: a name and a Jira perimeter (epics, tickets or JQL queries).
+2. **Pull** whenever you like: a new version of the `.gan` with the news from Jira, built on the previous one.
+3. **Plan** in GanttProject on the latest version: dates, durations, dependencies, tasks of your own.
+4. **Compare** week by week with the baselines, in GanttProject or in the browser viewer.
+5. **Push** the dates and estimates you decided back to Jira, after a preview.
 
 ## Installation
 
-You need macOS, [uv](https://docs.astral.sh/uv/) (`brew install uv`), a reachable Jira Data Center (VPN, if needed) and
-a Jira Personal Access Token.
+You need [uv](https://docs.astral.sh/uv/), [GanttProject](https://www.ganttproject.biz/) 3.3, a Jira Data Center
+reachable from your machine and a Jira Personal Access Token.
 
 ```bash
 uv sync
-cp .env.example .env                # then set JIRA_GANTT_JIRA_URL to the URL of your Jira
-uv run jira-gantt token set         # paste the token: it stays in the Keychain, never in a file
-uv run jira-gantt token check
+cp .env.example .env                       # set JIRA_GANTT_JIRA_URL to the URL of your Jira
+uv run jira-by-ganttproject token set      # paste the token: it goes to your system keyring
+uv run jira-by-ganttproject token check
 ```
 
-## Creating a stream
+Step by step for macOS, Linux and Windows: **[docs/installation.md](docs/installation.md)**.
+
+## Quick start
 
 ```bash
-# from a list of tickets: each ticket with everything below it (epic → stories and tasks → sub-tasks)
-uv run jira-gantt stream create "Digital signature" --ticket PROJ-1,PROJ-40
-
-# from a JQL: the results, their sub-tasks and the ancestors
-uv run jira-gantt stream create "Digital signature" --jql 'project = PROJ AND labels = signature' --start-date 2026-11-02
-
-# in another folder: then pass the same --streams-dir to every command of that stream (pull, push, view, status…)
-uv run jira-gantt stream create "Digital signature" --ticket PROJ-1 --streams-dir ~/projects/streams
-uv run jira-gantt pull digital-signature --streams-dir ~/projects/streams
+uv run jira-by-ganttproject stream create "Customer portal" --ticket CP-1,CP-10   # epics, tickets and/or --jql
+uv run jira-by-ganttproject open customer-portal       # plan it in GanttProject
+uv run jira-by-ganttproject pull customer-portal       # every week: a new version with the news from Jira
+uv run jira-by-ganttproject push customer-portal       # preview the dates and estimates to write to Jira
+uv run jira-by-ganttproject push customer-portal --apply
+uv run jira-by-ganttproject view                       # every stream in the browser
 ```
 
-The result is in `streams/<slug>/` (or `<streams-dir>/<slug>/`; `JIRA_GANTT_STREAMS_DIR` in `.env` changes the
-default):
+`jira-gantt` is a shorter name for the same command.
 
-| File | Content |
+## Documentation
+
+The full guide is in **[docs/](docs/README.md)**:
+
+| | |
 |---|---|
-| `stream.toml` | name, description, Jira perimeter, start date |
-| `<slug>-v001-YYYY-MM-DD.gan` | the first version of the Gantt, to open with GanttProject (Project → Open) |
-| `<slug>-v001-YYYY-MM-DD.export.json` | the Jira snapshot used for that version |
-| `<slug>-v001-YYYY-MM-DD.diff.md` | the report: color legend, blocked, late and at-risk issues, issues to estimate, external dependencies, warnings |
-
-## Following a stream
-
-```bash
-uv run jira-gantt pull digital-signature          # new version with the Jira updates ("Before pull" baseline)
-uv run jira-gantt push digital-signature          # preview of the planning to write to Jira
-uv run jira-gantt push digital-signature --apply  # write it, after confirmation
-uv run jira-gantt status digital-signature        # progress report for project managers
-uv run jira-gantt versions digital-signature      # versions, baselines, pushes
-uv run jira-gantt rollback digital-signature v003 # a new version identical to v003
-uv run jira-gantt stream add digital-signature -t PROJ-50 --jql "labels = signature"   # change the perimeter
-```
-
-## Several Gantts at the same time
-
-```bash
-uv run jira-gantt open                            # every stream, each in its own GanttProject instance (macOS)
-uv run jira-gantt open digital-signature streams/digital-signature/history/digital-signature-v002-2026-10-29.gan
-uv run jira-gantt view                            # every stream in the browser, one tab each (http://127.0.0.1:8765)
-                                                  # plus "All streams": every tab together, with all the resources
-uv run jira-gantt view ~/plans                    # every .gan of a folder, one tab each: no pull or push
-# A second `view` starts on the next free port, next to the one running (or opens it, if it shows the same files)
-# Ctrl+C in the same terminal stops the viewer; `pkill -f "jira-gantt view"` stops one left running elsewhere
-```
-
-`view` is read-only: the tabs refresh as soon as a file is saved in GanttProject, several baselines can be shown at
-once under the bars, the PULL button of a tab runs the pull of that stream and PUSH its push (a preview first, then
-the writing after your confirmation); both show the output of the command. **To do** (or I) hides the closed
-issues, **Under review** (or U) shows only the tickets in review, **Critical** (or C) only the critical path, and a red
-flag ⚑ marks the tickets flagged on Jira. Orange bars are behind schedule (ending soon with too little % complete),
-purple bars are in review: development in green, the wait for the test dashed, the test in purple. To plan a test
-later, fill "Test planned on" (and "Test days") in GanttProject: the next pull ends the bar with the test. The status
-bar shows the SPI and forecast end of the stream; `jira-gantt status` adds SPI per epic, chronic slips and the
-critical path. Click a column header to sort
-(Shift+click for more columns), type in the field under a header to filter (`>5`, `2..5`, `2026-10`, `=x`, `!x`),
-collapse or expand the whole tree with ⊟ and ⊞ (or `<` and `>`; Alt+click on a caret for one branch), switch to **Resources** for the load of each person, and use **Edit in GanttProject** to plan on the latest version.
-Drag a header to move a column (or Alt+←/→), drag its border to resize it, show or hide columns from the Columns menu:
-on the latest version the table is saved in the `.gan`, so GanttProject shows the same columns (reopen the file
-there if it is open).
-
-Plan in GanttProject on the latest version: `streams/<slug>/<slug>-latest.gan` (open it with Project → Open). The `.gan` is the source of truth: a pull
-never overrides the planning of to-do issues, and a pull stops if planning changes were not pushed yet (`--merge` to
-keep them). The tree follows Jira: an issue moved to another epic on Jira moves in the Gantt with its dates and notes,
-issues gone from the stream leave the new version; a story you move to another epic in GanttProject stays there and
-`push` writes its Epic Link.
-
-Jira data (issue types, statuses, summaries) can be in any language; the application itself is in English.
+| [Installation](docs/installation.md) | macOS, Linux and Windows, step by step |
+| [Getting started](docs/getting-started.md) | the demo, then your first stream from Jira |
+| [Concepts](docs/concepts.md) | streams, versions, the `.gan` as source of truth, the files |
+| [Streams](docs/streams.md) | create a stream, change its perimeter, map its workflow |
+| [Pull](docs/pull.md) | what a pull brings from Jira, and what it never touches |
+| [Planning in GanttProject](docs/planning.md) | columns, testing phase, suspensions, notes, your own tasks |
+| [Push](docs/push.md) | writing dates, estimates, assignees and epics back to Jira |
+| [Baselines and progress](docs/progress.md) | baselines, the status report, SPI, forecast, critical path, risks |
+| [The viewer](docs/viewer.md) | every feature of the browser viewer |
+| [Colors and signs](docs/colors.md) | what every color, tint and sign means |
+| [Configuration](docs/configuration.md) | `.env`, options, several streams folders |
+| [Command reference](docs/cli.md) | every command and option |
+| [Troubleshooting](docs/troubleshooting.md) | common questions and errors |
+| [Jira access](docs/jira-access.md) | the endpoints and fields read and written |
 
 ## Development
 
 ```bash
-uv run pytest
-uv run ruff check . && uv run ruff format --check . && uv run mypy src
+uv run pytest                                                           # tests, with a fake Jira
+uv run ruff check . && uv run ruff format --check . && uv run mypy src  # lint and types
+uv run python scripts/screenshots.py docs/images --demo docs/demo/streams   # regenerate the demo and screenshots
 ```
 
 The viewer page tests drive the Google Chrome installed on the machine through Playwright (no browser download);
-without Chrome they are skipped.
-
-The project rules are in `CLAUDE.md`; Jira access is described in `docs/jira-access.md`.
+without Chrome they are skipped. The CI runs everything on macOS, Ubuntu and Windows. The project rules are in
+`CLAUDE.md`, the history of changes in `CHANGELOG.md`.

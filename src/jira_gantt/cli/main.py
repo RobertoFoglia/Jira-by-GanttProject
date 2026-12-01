@@ -1,4 +1,5 @@
-"""The `jira-gantt` commands. No logic here: read the arguments, call a service, show the outcome."""
+"""The `jira-by-ganttproject` commands (also `jira-gantt`, the short name). No logic here: read the arguments, call
+a service, show the outcome."""
 
 import io
 from collections.abc import Callable, Iterator
@@ -35,7 +36,7 @@ from jira_gantt.services.versions import list_versions, rollback
 SHOWN = 15  # issues listed per section in the terminal; the report has them all
 
 app = typer.Typer(help="Follows project streams between Jira and GanttProject.", no_args_is_help=True)
-token_app = typer.Typer(help="Personal Jira token, kept in the Keychain.", no_args_is_help=True)
+token_app = typer.Typer(help="Personal Jira token, kept in the system keyring.", no_args_is_help=True)
 stream_app = typer.Typer(help="Project streams: sets of Jira epics or tickets.", no_args_is_help=True)
 app.add_typer(token_app, name="token")
 app.add_typer(stream_app, name="stream")
@@ -67,7 +68,7 @@ def main(
     version: Annotated[bool, typer.Option("--version", help="Show the version and exit.")] = False,
 ) -> None:
     if version:
-        console.print(f"jira-gantt {__version__}")
+        console.print(f"jira-by-ganttproject {__version__}")
         raise typer.Exit()
 
 
@@ -92,18 +93,18 @@ def _with_streams_dir(settings: Settings, streams_dir: Path | None) -> Settings:
 
 @token_app.command("set")
 def token_set() -> None:
-    """Asks for the token (without showing it), checks it on Jira and saves it in the Keychain."""
+    """Asks for the token (without showing it), checks it on Jira and saves it in the system keyring."""
     settings = _settings()
     token = typer.prompt("Personal Jira token", hide_input=True)
     with _errors(), JiraClient(settings.jira_base_url, token, timeout_s=settings.jira_timeout_s) as client:
         user = client.myself()
     save_token(settings.jira_base_url, token)
-    console.print(f"Token saved in the Keychain. Jira user: [bold]{user.get('displayName', '?')}[/bold]")
+    console.print(f"Token saved in the system keyring. Jira user: [bold]{user.get('displayName', '?')}[/bold]")
 
 
 @token_app.command("check")
 def token_check() -> None:
-    """Tries the Keychain token on Jira and shows the user, never the token."""
+    """Tries the token of the system keyring on Jira and shows the user, never the token."""
     settings = _settings()
     with _errors(), open_client(settings) as client:
         user = client.myself()
@@ -112,10 +113,10 @@ def token_check() -> None:
 
 @token_app.command("delete")
 def token_delete() -> None:
-    """Removes the token from the Keychain."""
+    """Removes the token from the system keyring."""
     settings = _settings()
     if delete_token(settings.jira_base_url):
-        console.print("Token removed from the Keychain.")
+        console.print("Token removed from the system keyring.")
     else:
         console.print("No token to remove.")
 
@@ -227,7 +228,7 @@ def _edit(slug: str, edit: PerimeterEdit, streams_dir: Path | None) -> None:
     with _errors():
         definition = edit_perimeter(StreamStore(settings.streams_dir), slug, edit, clock.now())
     console.print(f"Perimeter of [bold]{slug}[/bold] updated: {definition.perimeter.describe()}")
-    console.print("The changes reach the Gantt at the next `jira-gantt pull`.")
+    console.print("The changes reach the Gantt at the next `jira-by-ganttproject pull`.")
 
 
 # -- versions ----------------------------------------------------------------------------------------------
@@ -259,7 +260,8 @@ def _print_pull(result: PullResult, out: Console) -> None:
     )
     out.print(f"  baseline: {s.baseline or 'none, no date changed'}")
     if s.kept_changes:
-        out.print(f"  [yellow]kept in the .gan, not yet pushed: {len(s.kept_changes)}[/yellow] (`jira-gantt push`)")
+        kept = f"[yellow]kept in the .gan, not yet pushed: {len(s.kept_changes)}[/yellow]"
+        out.print(f"  {kept} (`jira-by-ganttproject push`)")
     _latest(result.latest, result.latest_warning, out)
     _tree(s, out)
     _attention(s.red, s.at_risk, result.latest_report, out, s.flagged)
@@ -278,7 +280,7 @@ def _tree(s: PullSummary, out: Console) -> None:
             note = " [yellow](moved on Jira too)[/yellow]" if both else ""
             out.print(f"  {key}: under {escape(gantt)} in the Gantt, under {escape(jira)} on Jira{note}")
         _more(len(s.kept_moves), out)
-        out.print("  `jira-gantt push` writes them to Jira.")
+        out.print("  `jira-by-ganttproject push` writes them to Jira.")
     if s.removed:
         out.print(f"\n[bold]Removed from the Gantt ({len(s.removed)})[/bold]")
         for key, name, reason in s.removed[:SHOWN]:
@@ -388,7 +390,7 @@ def open_command(
     ] = None,
     streams_dir: StreamsDir = None,
 ) -> None:
-    """Opens each Gantt in its own GanttProject instance, to look at several at the same time (macOS)."""
+    """Opens each Gantt in its own GanttProject instance, to look at several at the same time."""
     settings = _settings(streams_dir)
     with _errors():
         found = resolve_targets(StreamStore(settings.streams_dir), targets or [])
@@ -427,14 +429,18 @@ def view(
     args = targets or []
     folder = Path(args[0]) if len(args) == 1 and Path(args[0]).is_dir() else None
     if folder is None and any(Path(arg).is_dir() for arg in args):
-        _fail("a folder is shown alone: `jira-gantt view <folder>`")
-    if folder is None:
-        settings = _settings(streams_dir)
-    else:
-        try:
-            settings = _with_streams_dir(load_settings(), streams_dir)
-        except ConfigError:  # the files of a folder need no Jira
-            settings = _with_streams_dir(Settings(jira_url=""), streams_dir)
+        _fail("a folder is shown alone: `jira-by-ganttproject view <folder>`")
+    try:
+        settings = _with_streams_dir(load_settings(), streams_dir)
+        missing: ConfigError | None = None
+    except ConfigError as exc:  # looking needs no Jira: only PULL and PUSH do, and they say so
+        settings, missing = _with_streams_dir(Settings(jira_url=""), streams_dir), exc
+
+    def connect() -> JiraClient:
+        if missing is not None:
+            raise missing
+        return open_client(settings)
+
     store = StreamStore(settings.streams_dir)
     with _errors():
         found = resolve_folder(store, folder) if folder else resolve_targets(store, args)
@@ -454,21 +460,21 @@ def view(
             _fail(f"no free port from {discovery.PORTS.start} to {discovery.PORTS.stop - 1}: use --port")
 
     def pull_from_browser(slug: str, merge: bool) -> str:
-        with open_client(settings) as client:
+        with connect() as client:
             result = pull_stream(slug, client=client, settings=settings, now=clock.now(), merge=merge)
         console.print(f"[bold]{result.definition.name}[/bold]: {result.summary.version} (pull from the browser)")
         console.print(f"  [bold]Check the report:[/bold] {result.latest_report}")
         return _captured(lambda out: _print_pull(result, out))
 
     def preview_from_browser(slug: str) -> PushPlan:
-        with open_client(settings) as client:
+        with connect() as client:
             preview = preview_push(slug, client=client, settings=settings, today=clock.now().date())
         output = _captured(lambda out: _print_push_preview(preview, out))
         return PushPlan(output, len(preview.issues), preview.attention_points, preview)
 
     def push_from_browser(preview: object) -> RunOutput:
         assert isinstance(preview, PushPreview)  # noqa: S101 - handed back by the viewer as it was made
-        with open_client(settings) as client:
+        with connect() as client:
             result = apply_push(preview, client=client, settings=settings, now=clock.now())
         console.print(f"[bold]{preview.slug}[/bold]: push from the browser, written {len(result.written)}")
         console.print(f"  [bold]Check the push log:[/bold] {result.latest_log}")
@@ -488,7 +494,7 @@ def view(
         push_preview=preview_from_browser if jira else None,
         push_apply=push_from_browser if jira else None,
         edit=edit_from_browser,
-        open_files=lambda: open_files(settings.ganttproject_app),
+        open_files=open_files,
         now=clock.now,
         folder=folder,
     )

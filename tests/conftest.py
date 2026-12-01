@@ -2,7 +2,9 @@
 
 import json
 import re
+import tempfile
 from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -58,6 +60,19 @@ STATUSES = [
 ]
 STATUS_BY_NAME = {status["name"]: status for status in STATUSES}
 USERS = {"Laura Bianchi": "lbianchi", "Anna Verdi": "averdi", "Mario Rossi": "mrossi", "Mario Rossini": "mrossini"}
+
+
+def _symlinks_supported() -> bool:
+    """Whether this system lets the tests create symbolic links (Windows: only with Developer Mode or as admin)."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            (Path(folder) / "link").symlink_to("target")
+        except OSError:
+            return False
+    return True
+
+
+requires_symlinks = pytest.mark.skipif(not _symlinks_supported(), reason="symbolic links not available here")
 
 
 class MemoryKeyring(KeyringBackend):
@@ -228,8 +243,9 @@ def _keys(text: str) -> set[str]:
     return {key.strip() for key in text.split(",")}
 
 
-@pytest.fixture
-def fake_jira() -> Iterator[FakeJira]:
+@contextmanager
+def fake_jira_server() -> Iterator[FakeJira]:
+    """The fake Jira on JIRA_URL while the block lasts (the tests, and the demo of `scripts/screenshots.py`)."""
     jira = FakeJira()
     with respx.mock(base_url=JIRA_URL, assert_all_called=False) as router:
 
@@ -327,6 +343,12 @@ def fake_jira() -> Iterator[FakeJira]:
 
         router.get("/rest/api/2/user/assignable/search").mock(side_effect=assignable)
         router.put(url__regex=r"/rest/api/2/issue/(?P<key>[A-Z][A-Z0-9_]+-\d+)$").mock(side_effect=update)
+        yield jira
+
+
+@pytest.fixture
+def fake_jira() -> Iterator[FakeJira]:
+    with fake_jira_server() as jira:
         yield jira
 
 

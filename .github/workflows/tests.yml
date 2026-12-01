@@ -1,0 +1,25 @@
+# Lint, types and tests on macOS, Linux and Windows. The tests use a fake Jira and an in-memory Keychain: no secrets.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run mypy src
+      # the viewer page tests drive the Google Chrome of the runner; they skip themselves without it
+      - run: uv run pytest

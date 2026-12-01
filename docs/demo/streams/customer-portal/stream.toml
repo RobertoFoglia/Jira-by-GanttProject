@@ -1,0 +1,66 @@
+name = "Customer portal"
+description = ""
+start_date = 2026-11-18
+created_at = 2026-11-02 09:30:00+01:00
+
+[perimeter]
+tickets = [
+    "CP-1",
+    "CP-10",
+    "CP-20",
+]
+
+[workflow]
+to_do = [
+    "Open",
+    "Aperto",
+    "To Do",
+    "Backlog",
+    "Da iniziare",
+    "Da completare",
+    "Selected for Development",
+    "To Fix",
+    "Reopened",
+    "Riaperto",
+]
+in_progress = [
+    "In Progress",
+    "In corso",
+    "Analysis",
+    "Sviluppo Completato",
+    "Risolti",
+    "Working",
+]
+in_review = [
+    "Under Review",
+    "In Review",
+    "Da Testare",
+    "In Testing",
+    "Ready To Test",
+    "UAT",
+]
+ready = [
+    "Approved",
+    "Tested",
+    "Done",
+    "Fatto",
+    "Completed",
+    "Chiuso",
+    "Closed",
+]
+released = [
+    "Released",
+]
+suspended = [
+    "Suspended",
+    "UAT Suspended",
+    "Internal Test Suspended",
+    "StandBy",
+    "Stand by",
+    "Sospeso",
+    "In Sospeso",
+]
+discarded = [
+    "Cancelled",
+    "Rejected",
+]

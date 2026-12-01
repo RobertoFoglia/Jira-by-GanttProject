@@ -13,6 +13,19 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Renamed to Jira by GanttProject**: the command is `jira-by-ganttproject`, `jira-gantt` stays as its short name;
+  the `.env` variables, the saved token and the existing files are unchanged.
+- **User guide** in `docs/`: installation on macOS, Linux and Windows, getting started, concepts, streams, pull,
+  planning, push, baselines and progress, the viewer, colors, configuration, command reference, troubleshooting. A new
+  README with screenshots and use cases.
+- **Demo streams** in `docs/demo/streams`, made up from scratch: `view --streams-dir docs/demo/streams` shows them
+  without Jira. `scripts/screenshots.py` regenerates them and the screenshots.
+- **Viewer without Jira**: `view` starts without a Jira URL configured; only PULL and PUSH ask for it.
+- **Windows and Linux**: GanttProject is found and started on every system (`ganttproject` on Linux,
+  `ganttproject.exe` on Windows, detached from the terminal), the running instances are read with psutil, the token
+  goes to the system keyring, and where symbolic links cannot be made (Windows without Developer Mode)
+  `<slug>-latest.gan` is skipped with a warning and the latest version file is opened directly. CI on GitHub
+  Actions runs lint, mypy and the tests on macOS, Ubuntu and Windows.
 - **Viewer**: the files outside the streams (a folder or a path) are colored from the Status of each task, when
   the default workflow knows it, otherwise from their dates and % complete, with the alerts of the issues, instead
   of the colors written in the file, which may mean something else.

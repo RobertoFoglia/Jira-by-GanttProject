@@ -11,7 +11,7 @@ language where a name is unavoidable.
 ## Rule 1: Jira is read for the `.gan` and written only by the push, and only planning fields
 
 - **Read**: to generate the `.gan` (`stream create`, `pull`).
-- **Write**: only with `jira-gantt push --apply` (or the PUSH button of the viewer, after its preview and a
+- **Write**: only with `jira-by-ganttproject push --apply` (or the PUSH button of the viewer, after its preview and a
   confirmation), which writes back to Jira the planning decided in the Gantt for
   issues already in the `.gan` ("Jira ID" column). Issues, summary, status, links, comments, transitions and
   attachments stay untouched. Manual tasks, without a key, stay only in the Gantt.
@@ -20,7 +20,7 @@ language where a name is unavoidable.
 
 ### The push (`.gan` → Jira)
 
-1. **Preview** (`jira-gantt push <slug>`, no writes): for every task with a Jira ID whose issue is not ready,
+1. **Preview** (`jira-by-ganttproject push <slug>`, no writes): for every task with a Jira ID whose issue is not ready,
    released or discarded (stream workflow), the values the Gantt would write against the current ones on Jira:
 
    | Gantt | Jira |
@@ -48,7 +48,7 @@ language where a name is unavoidable.
 
 | Read endpoint | Why |
 |---|---|
-| `GET /rest/api/2/myself` | token check (`jira-gantt token check`) |
+| `GET /rest/api/2/myself` | token check (`jira-by-ganttproject token check`) |
 | `GET/POST /rest/api/2/search` | JQL: epics, stories and tasks, sub-tasks; `maxResults` 50 with `startAt`. In the POST body Data Center accepts `validateQuery` only as a boolean: `false` for lenient searches by key |
 | `GET /rest/api/2/field` | ids of "Story Points", "Epic Link", "Flagged", "Target start", "Target end", "Start Date" in this instance |
 | `GET /rest/api/2/status` | statuses with their category: which ones are "In Progress" |
@@ -82,7 +82,7 @@ language where a name is unavoidable.
   environment variable.
 - `repr()` and logs of the client objects do not show the token. A 401/403 error says "rejected the token", with no
   values.
-- Claude does not read or print the token. To try it, it uses `jira-gantt token check`, which shows only the name and
+- Claude does not read or print the token. To try it, it uses `jira-by-ganttproject token check`, which shows only the name and
   the outcome.
 
 ## Call strategy: C, REST with httpx (decided on 2026-10-22)

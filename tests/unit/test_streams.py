@@ -6,7 +6,7 @@ import pytest
 from jira_gantt.models.jira import StatusCategory
 from jira_gantt.models.stream import Perimeter, StreamDefinition
 from jira_gantt.services.streams import StreamError, StreamStore, write_new
-from tests.conftest import NOW
+from tests.conftest import NOW, requires_symlinks
 
 
 @pytest.fixture
@@ -44,6 +44,7 @@ def test_versions_are_numbered_progressively(store: StreamStore) -> None:
     )
 
 
+@requires_symlinks
 def test_versions_of_the_older_layout_move_into_history(store: StreamStore) -> None:
     folder = store.directory("digital-signature")
     folder.mkdir(parents=True)

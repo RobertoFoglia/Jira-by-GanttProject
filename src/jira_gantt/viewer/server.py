@@ -17,8 +17,8 @@
   the streams (`GET /api/streams`) and adds one as a new tab (`POST /api/open`, `{"slug"}`); the × of a tab closes
   it (`POST /api/gantts/<i>/close`, never the last one). A closed tab keeps its index, so the others never move, and
   Open shows it again. The pages are told through the live events, as for a change.
-- On a folder (`jira-gantt view <folder>`) the tabs are its `.gan` files, never pulled or pushed: a file that appears
-  in the folder becomes a tab by itself, and OPEN lists the files of the folder instead of the streams.
+- On a folder (`jira-by-ganttproject view <folder>`) the tabs are its `.gan` files, never pulled or pushed: a file
+  that appears in the folder becomes a tab by itself, and OPEN lists the files of the folder instead of the streams.
 - `GET /api/info` says who this viewer is (port, process, folder, files shown), so a new viewer finds the ones
   already running (`viewer/discovery.py`) and starts next to them without touching them.
 """
@@ -429,7 +429,8 @@ def _handler(viewer: Viewer) -> type[BaseHTTPRequestHandler]:
 
         def _open(self, slug: str) -> None:
             """A stream, or on a folder one of its files by name."""
-            if not slug or "/" in slug or (viewer.folder is None) == slug.endswith(".gan"):
+            separators = "/" in slug or "\\" in slug  # a name, never a path (on Windows "\\" separates too)
+            if not slug or separators or (viewer.folder is None) == slug.endswith(".gan"):
                 return self._error(HTTPStatus.BAD_REQUEST, "a file of the folder expected" if viewer.folder
                                    else "a stream slug expected")  # fmt: skip
             try:

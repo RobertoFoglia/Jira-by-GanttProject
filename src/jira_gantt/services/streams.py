@@ -196,7 +196,14 @@ class StreamStore:
             return f"{link.name} is a regular file, not a link: left as it is, open {version.gan} instead"
         temporary = link.with_name(f".{link.name}.tmp")
         temporary.unlink(missing_ok=True)
-        temporary.symlink_to(version.gan.relative_to(link.parent))
+        try:
+            temporary.symlink_to(version.gan.relative_to(link.parent))
+        except OSError:  # Windows without Developer Mode: the version is written, open it directly
+            temporary.unlink(missing_ok=True)
+            return (
+                f"symbolic links are not available here (on Windows: turn on Developer Mode), {link.name} not updated:"
+                f" open {version.gan} instead; `jira-by-ganttproject open` and `view` find it"
+            )
         temporary.replace(link)
         return None
 

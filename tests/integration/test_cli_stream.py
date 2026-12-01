@@ -11,7 +11,9 @@ from jira_gantt import clock
 from jira_gantt.cli import app
 from jira_gantt.config import Settings
 from jira_gantt.gan import validate
-from tests.conftest import JIRA_URL, NOW, TOKEN, FakeJira, MemoryKeyring
+from jira_gantt.services.streams import StreamStore
+from jira_gantt.services.targets import resolve_targets
+from tests.conftest import JIRA_URL, NOW, TOKEN, FakeJira, MemoryKeyring, requires_symlinks
 
 runner = CliRunner()
 
@@ -26,6 +28,7 @@ def stream_dir(settings: Settings) -> Path:
 
 
 @pytest.mark.usefixtures("with_token")
+@requires_symlinks
 def test_create_stream_from_tickets(settings: Settings, stream_example: FakeJira, snapshot: SnapshotAssertion) -> None:
     result = runner.invoke(
         app, ["stream", "create", "Digital signature", "--ticket", "FD-1", "--description", "Contracts"]
@@ -241,3 +244,21 @@ def test_a_stream_in_another_folder(settings: Settings, stream_example: FakeJira
     assert runner.invoke(app, ["stream", "exclude", "digital-signature", "FD-4", *option]).exit_code == 0
     missing = runner.invoke(app, ["versions", "digital-signature"])  # the same folder is needed on every command
     assert missing.exit_code == 1 and "does not exist" in missing.output
+
+
+@pytest.mark.usefixtures("with_token")
+def test_without_symbolic_links_the_latest_version_is_opened_directly(
+    settings: Settings, stream_example: FakeJira, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refused(self: Path, target: str) -> None:
+        raise OSError("A required privilege is not held by the client")  # Windows without Developer Mode
+
+    monkeypatch.setattr(Path, "symlink_to", refused)
+    created = runner.invoke(app, ["stream", "create", "Digital signature", "-t", "FD-1"])
+    assert created.exit_code == 0, created.output
+    assert "symbolic links are not available here" in created.output
+    assert runner.invoke(app, ["pull", "digital-signature"]).exit_code == 0
+    store = StreamStore(settings.streams_dir)
+    assert not store.latest_link("digital-signature").exists()
+    [target] = resolve_targets(store, ["digital-signature"])
+    assert target.path.name == "digital-signature-v002-2026-10-22.gan"  # the latest version, without the link

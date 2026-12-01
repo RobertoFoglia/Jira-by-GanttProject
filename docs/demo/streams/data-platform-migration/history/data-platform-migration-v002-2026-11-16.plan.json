@@ -1,0 +1,56 @@
+{
+  "stream": "data-platform-migration",
+  "version": 2,
+  "origin": "pull",
+  "created_at": "2026-11-16T09:00:00+01:00",
+  "source_version": 1,
+  "tasks": {
+    "DP-1": {
+      "start": "2026-10-19",
+      "duration": 30,
+      "complete": 43,
+      "assignee": null
+    },
+    "DP-2": {
+      "start": "2026-10-19",
+      "duration": 8,
+      "complete": 100,
+      "assignee": "Mario Rossi"
+    },
+    "DP-3": {
+      "start": "2026-10-29",
+      "duration": 19,
+      "complete": 38,
+      "assignee": "Laura Bianchi"
+    },
+    "DP-4": {
+      "start": "2026-10-27",
+      "duration": 19,
+      "complete": 40,
+      "assignee": "Anna Verdi"
+    },
+    "DP-5": {
+      "start": "2026-11-25",
+      "duration": 3,
+      "complete": 0,
+      "assignee": "Mario Rossi"
+    },
+    "DP-6": {
+      "start": "2026-11-18",
+      "duration": 4,
+      "complete": 0,
+      "assignee": "Laura Bianchi"
+    }
+  },
+  "columns_added": [
+    "tpd13"
+  ],
+  "parents": {
+    "DP-1": null,
+    "DP-2": "DP-1",
+    "DP-3": "DP-1",
+    "DP-4": "DP-1",
+    "DP-5": "DP-1",
+    "DP-6": "DP-1"
+  }
+}
