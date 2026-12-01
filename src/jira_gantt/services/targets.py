@@ -18,6 +18,7 @@ class Target:
     version: str  # "v003", or "" for a file outside the naming rules
     slug: str | None = None  # None for a file given by path: no pull from it
     editable: bool = True  # False for an older version: history is never changed
+    in_stream: bool = True  # False for a file outside the streams: the application never wrote its colors
 
     @property
     def label(self) -> str:
@@ -71,13 +72,15 @@ def _from_path(store: StreamStore, path: Path) -> Target:
     if not path.is_file():
         raise StreamError(f"{path} does not exist")
     resolved = path.resolve()
-    return Target(path.absolute(), version_label(resolved), editable=_is_latest(store, resolved))
+    in_stream, latest = _version_of(store, resolved)
+    return Target(path.absolute(), version_label(resolved), editable=latest, in_stream=in_stream)
 
 
-def _is_latest(store: StreamStore, resolved: Path) -> bool:
-    """Whether a file is the latest version of a stream of the store (a file outside the streams is the user's)."""
+def _version_of(store: StreamStore, resolved: Path) -> tuple[bool, bool]:
+    """Whether a file is a version of a stream of the store, and whether it is the latest one (a file outside the
+    streams is the user's: editable)."""
     for slug in store.slugs():
         versions = store.versions(slug)
         if any(version.gan.resolve() == resolved for version in versions):
-            return versions[-1].gan.resolve() == resolved
-    return True
+            return True, versions[-1].gan.resolve() == resolved
+    return False, True

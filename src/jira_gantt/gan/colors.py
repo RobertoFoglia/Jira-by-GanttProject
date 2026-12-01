@@ -151,11 +151,52 @@ def behind(task: PlanTask, today: date, calendar: WorkCalendar) -> tuple[int, in
         return None
     if issue.current_phase is Phase.IN_REVIEW:
         return None  # development is over: the test has its own risks (late, in test for too long)
-    last = _last_day(task.start, task.duration, calendar)
+    return _behind_by(task.start, task.duration, task.complete, today, calendar)
+
+
+def _behind_by(
+    start: date, duration: int, complete: int, today: date, calendar: WorkCalendar
+) -> tuple[int, int] | None:
+    last = _last_day(start, duration, calendar)
     if last < today or calendar.count(today, last + timedelta(days=1)) > BEHIND_WORKDAYS:
         return None  # already past: that is late, red
-    expected = round(min(calendar.count(task.start, today), task.duration) * 100 / task.duration)
-    return (task.complete, expected) if task.complete < expected - BEHIND_POINTS else None
+    expected = round(min(calendar.count(start, today), duration) * 100 / duration)
+    return (complete, expected) if complete < expected - BEHIND_POINTS else None
+
+
+def file_status(
+    status: str, phase: Phase | None, start: date, duration: int, complete: int, today: date, calendar: WorkCalendar
+) -> tuple[BarStatus, BarStatus]:
+    """(bar, status underneath the alerts) of a task of a file outside the streams. A Status the workflow knows gives
+    its phase, with the alerts of the issues from the dates: closed wins, then a blocked status, then late past the
+    last day, then behind schedule while in progress. Without a known Status: from dates and % complete alone."""
+    if phase is None and not any(word in status.lower() for word in BLOCKED_STATUS_WORDS):
+        bar = progress_status(start, duration, complete, today, calendar)
+        return bar, BarStatus.IN_PROGRESS if bar in (BarStatus.LATE, BarStatus.BEHIND) else bar  # started
+    underneath = _PHASE_STATUS[phase] if phase else BarStatus.TO_DO
+    if underneath in (BarStatus.DONE, BarStatus.OUTSIDE_JIRA):
+        return underneath, underneath
+    if any(word in status.lower() for word in BLOCKED_STATUS_WORDS):
+        return BarStatus.BLOCKED, underneath
+    if _last_day(start, duration, calendar) < today:
+        return BarStatus.LATE, underneath
+    if phase is Phase.IN_PROGRESS and duration > 0 and _behind_by(start, duration, complete, today, calendar):
+        return BarStatus.BEHIND, underneath
+    return underneath, underneath
+
+
+def progress_status(start: date, duration: int, complete: int, today: date, calendar: WorkCalendar) -> BarStatus:
+    """The status of a task without a Jira issue, from its dates and % complete alone, with the rules of the issues:
+    done at 100%, late if its last day is past, to do before it starts, behind schedule or in progress after."""
+    if complete >= 100:
+        return BarStatus.DONE
+    if _last_day(start, duration, calendar) < today:
+        return BarStatus.LATE
+    if start > today:
+        return BarStatus.TO_DO
+    if duration > 0 and _behind_by(start, duration, complete, today, calendar):
+        return BarStatus.BEHIND
+    return BarStatus.IN_PROGRESS
 
 
 def testing_start(task: PlanTask, calendar: WorkCalendar) -> date | None:

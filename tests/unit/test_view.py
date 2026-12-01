@@ -1,11 +1,14 @@
+import shutil
 from datetime import date, timedelta
+from pathlib import Path
 
 from lxml import etree
 
 from jira_gantt.gan.assignment import set_assignee
+from jira_gantt.gan.colors import PALETTE, BarStatus
 from jira_gantt.gan.reader import read_gan
 from jira_gantt.services.streams import StreamStore
-from jira_gantt.services.targets import resolve_targets
+from jira_gantt.services.targets import resolve_folder, resolve_targets
 from jira_gantt.services.view import GanttView, gantt_view, revision
 from jira_gantt.workdays import WorkCalendar
 from tests.unit.test_pull import edit_by_hand
@@ -155,3 +158,46 @@ def test_bars_end_on_their_last_working_day(store: StreamStore) -> None:
     for baseline in view.baselines:
         for start, end in baseline.tasks.values():
             assert end == start or calendar.is_workday(end - timedelta(days=1)), baseline.name
+
+
+def test_a_file_outside_the_streams_is_colored_by_progress(store: StreamStore, tmp_path: Path) -> None:
+    """Colors chosen for another meaning (here every bar red, as a level of the tree) give way to dates and %."""
+    tree = etree.parse(str(store.latest("digital-signature").gan))
+    status = next(p.get("id") for p in tree.iter("taskproperty") if p.get("name") == "Status")
+    for prop in tree.xpath(f"//customproperty[@taskproperty-id='{status}']"):
+        prop.getparent().remove(prop)  # no Status: dates and % complete alone
+    for task in tree.iter("task"):
+        task.set("color", "#E53935")
+    (tmp_path / "plan.gan").write_bytes(etree.tostring(tree))
+    [target] = resolve_folder(store, tmp_path)
+    view = gantt_view(target, TODAY)
+    for task in view.tasks:
+        if task.complete >= 100:
+            assert (task.color, task.phase) == (PALETTE[BarStatus.DONE], "ready")
+        elif task.last < TODAY:
+            assert task.color == PALETTE[BarStatus.LATE] and task.status_color == PALETTE[BarStatus.IN_PROGRESS]
+        elif task.start > TODAY:
+            assert (task.color, task.status_color, task.phase) == (PALETTE[BarStatus.TO_DO],) * 2 + ("to do",)
+        else:
+            assert task.status_color == PALETTE[BarStatus.IN_PROGRESS]
+    assert any(task.color != PALETTE[BarStatus.LATE] for task in view.tasks)
+
+
+def test_a_version_of_a_stream_keeps_its_colors(store: StreamStore) -> None:
+    version = store.latest("digital-signature").gan
+    edit_by_hand(version, "FD-3", color="#E53935")
+    [target] = resolve_folder(store, version.parent)  # history/: a version given through its folder
+    assert target.in_stream
+    assert next(t for t in gantt_view(target, TODAY).tasks if t.key == "FD-3").color == "#E53935"
+
+
+def test_a_file_outside_the_streams_follows_its_status(store: StreamStore, tmp_path: Path) -> None:
+    gan = store.latest("digital-signature").gan
+    edit_by_hand(gan, "FD-3", color="#E53935")
+    shutil.copyfile(gan, tmp_path / "plan.gan")
+    [target] = resolve_folder(store, tmp_path)
+    by_key = {task.key: task for task in gantt_view(target, TODAY).tasks}
+    task = by_key["FD-3"]
+    assert task.status == "To Do" and task.phase == "to do"
+    assert task.status_color == PALETTE[BarStatus.TO_DO]  # the Status, not the red of the file
+    assert task.color == PALETTE[BarStatus.LATE if task.last < TODAY else BarStatus.TO_DO]  # red only if past

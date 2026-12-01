@@ -12,7 +12,7 @@ const line = (color) => `<svg width="34" height="14" aria-hidden="true"><rect x=
 const item = (sign, title, text) => `<li><span class="sign">${sign}</span><span><strong>${title}</strong> ${text}</span></li>`;
 
 const SECTIONS = [
-  ["Status: bars and rows", "The color of the status of the issue, from the workflow of the stream. The rows of the table always show it, as a light tint and an accent at their start.", [
+  ["Status: bars and rows", "The color of the status of the issue, from the workflow of the stream; for a file outside the streams, from the Status column when it holds a known status, otherwise from its dates and % complete (green at 100%, red past its end, blue started, grey not yet). The rows of the table always show it, as a light tint and an accent at their start.", [
     item(bar(GREEN), "Green", "closed: ready or released (Approved, Done, Released…)."),
     item(bar(PURPLE), "Purple", "in review: test and validation."),
     item(bar(BLUE), "Blue", "in progress."),

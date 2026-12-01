@@ -7,6 +7,8 @@ from jira_gantt.gan.colors import (
     BarStatus,
     bar_status,
     behind,
+    file_status,
+    progress_status,
     review_age,
     risk_note,
     risk_reasons,
@@ -240,3 +242,41 @@ def test_the_status_color_drops_the_alerts(phase: Phase | None, expected: BarSta
 def test_the_status_color_keeps_the_other_colors() -> None:
     assert status_color(PALETTE[BarStatus.IN_REVIEW], Phase.IN_REVIEW) == PALETTE[BarStatus.IN_REVIEW]
     assert status_color("#123456", Phase.IN_PROGRESS) == "#123456"  # chosen by hand
+
+
+@pytest.mark.parametrize(
+    ("start", "duration", "complete", "expected"),
+    [
+        (date(2026, 10, 12), 3, 100, BarStatus.DONE),  # done wins, even if past
+        (date(2026, 10, 19), 2, 50, BarStatus.LATE),  # last day Tuesday, before today
+        (date(2026, 10, 26), 2, 0, BarStatus.TO_DO),
+        (date(2026, 10, 21), 2, 0, BarStatus.BEHIND),  # ends today, half of its days gone, 0%
+        (date(2026, 10, 21), 2, 50, BarStatus.IN_PROGRESS),
+        (date(2026, 10, 22), 10, 0, BarStatus.IN_PROGRESS),
+        (date(2026, 10, 21), 0, 0, BarStatus.LATE),  # a milestone already past
+        (date(2026, 10, 23), 0, 0, BarStatus.TO_DO),
+    ],
+)
+def test_progress_status_without_issue(start: date, duration: int, complete: int, expected: BarStatus) -> None:
+    assert progress_status(start, duration, complete, TODAY, WorkCalendar()) is expected
+
+
+@pytest.mark.parametrize(
+    ("status", "phase", "start", "complete", "expected"),
+    [
+        ("Approved", Phase.READY, date(2026, 10, 12), 40, (BarStatus.DONE, BarStatus.DONE)),  # closed, even under 100%
+        ("Under Review", Phase.IN_REVIEW, date(2026, 10, 21), 0, (BarStatus.IN_REVIEW, BarStatus.IN_REVIEW)),
+        ("Under Review", Phase.IN_REVIEW, date(2026, 10, 12), 0, (BarStatus.LATE, BarStatus.IN_REVIEW)),  # past
+        ("In corso", Phase.IN_PROGRESS, date(2026, 10, 21), 0, (BarStatus.BEHIND, BarStatus.IN_PROGRESS)),
+        ("In corso", Phase.IN_PROGRESS, date(2026, 10, 21), 50, (BarStatus.IN_PROGRESS, BarStatus.IN_PROGRESS)),
+        ("To Do", Phase.TO_DO, date(2026, 10, 21), 0, (BarStatus.TO_DO, BarStatus.TO_DO)),  # no behind before start
+        ("Bloccato", None, date(2026, 10, 26), 0, (BarStatus.BLOCKED, BarStatus.TO_DO)),
+        ("Cancelled", Phase.DISCARDED, date(2026, 10, 12), 0, (BarStatus.OUTSIDE_JIRA, BarStatus.OUTSIDE_JIRA)),
+        ("", None, date(2026, 10, 12), 0, (BarStatus.LATE, BarStatus.IN_PROGRESS)),  # no status: dates and %
+        ("Whatever", None, date(2026, 10, 26), 0, (BarStatus.TO_DO, BarStatus.TO_DO)),
+    ],
+)
+def test_file_status_from_the_status_then_the_dates(
+    status: str, phase: Phase | None, start: date, complete: int, expected: tuple[BarStatus, BarStatus]
+) -> None:
+    assert file_status(status, phase, start, 2, complete, TODAY, WorkCalendar()) == expected

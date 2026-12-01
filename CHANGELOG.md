@@ -13,6 +13,9 @@ Format [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versions [SemVe
 
 ### Added
 
+- **Viewer**: the files outside the streams (a folder or a path) are colored from the Status of each task, when
+  the default workflow knows it, otherwise from their dates and % complete, with the alerts of the issues, instead
+  of the colors written in the file, which may mean something else.
 - **Viewer**: **⊟ Collapse all** and **⊞ Expand all** in the toolbar (or `<` and `>`), on the tasks and on the
   people in Resources, remembered per file; Alt+click on a caret collapses or expands its whole branch.
 - **`--streams-dir PATH`** on every stream command (`stream …`, `pull`, `push`, `status`, `versions`, `rollback`,

@@ -16,6 +16,10 @@ milestones last no time). Weekends and holidays carry no load.
 
 Every task carries the workflow phase of its status (from the stream workflow), so the page can hide closed issues
 or show only those in review, and the flag line of its note, shown as a red flag before the name.
+
+A file outside the streams (planned by hand, e.g. in a folder) is colored from the Status of each task, when the
+default workflow knows it, and otherwise from its dates and % complete, with the alerts of the issues (`file_status`):
+the application never wrote its colors, which may mean something else, such as a level of the tree.
 """
 
 from datetime import date, timedelta
@@ -27,7 +31,7 @@ from pydantic import BaseModel
 from jira_gantt.clock import ROME
 from jira_gantt.gan import columns
 from jira_gantt.gan.assignment import assignee_of
-from jira_gantt.gan.colors import FLAG_NOTE_TITLE, status_color
+from jira_gantt.gan.colors import FLAG_NOTE_TITLE, PALETTE, BarStatus, file_status, status_color
 from jira_gantt.gan.reader import GanFile, GanTask, read_gan
 from jira_gantt.gan.review import review_plan, task_window
 from jira_gantt.models.jira import Phase
@@ -168,9 +172,19 @@ def gantt_view(target: Target, today: date, workflow: Workflow | None = None) ->
     table = _columns(gan)
     predecessors = _predecessors(gan)
     outline = _outline(gan.roots, "")
+    # a file outside the streams: its colors were not written by the application, they follow dates and % complete
+    progress = None if target.in_stream else today
     tasks = [
         _task(
-            gan, task, level, calendar, table, predecessors.get(task.id, []), outline[task.id], workflow or Workflow()
+            gan,
+            task,
+            level,
+            calendar,
+            table,
+            predecessors.get(task.id, []),
+            outline[task.id],
+            workflow or Workflow(),
+            progress,
         )
         for task, level in _walk(gan.roots, 0)
     ]
@@ -312,6 +326,7 @@ def _task(
     predecessors: list[int],
     outline: str,
     workflow: Workflow,
+    progress: date | None = None,  # today, for a file outside the streams: colors from dates and % complete
 ) -> ViewTask:
     milestone = task.element.get("meeting") == "true"
     start, end = _span(task.start, 0 if milestone else task.duration, calendar)
@@ -339,6 +354,14 @@ def _task(
     custom = {p.get("taskproperty-id", ""): p.get("value", "") for p in task.element.findall("customproperty")}
     values = {column.id: defaults.get(column.id, custom.get(column.id, "")) for column in table}
     phase = workflow.mapped_phase(gan.value(task, columns.STATUS))
+    color, status = task.color, status_color(task.color, phase)
+    if progress is not None:
+        duration = 0 if milestone else task.duration
+        bar, underneath = file_status(
+            gan.value(task, columns.STATUS), phase, task.start, duration, task.complete, progress, calendar
+        )
+        color, status = PALETTE[bar], PALETTE[underneath]
+        phase = phase or _PROGRESS_PHASES[underneath]
     return ViewTask(
         id=task.id,
         name=task.name,
@@ -352,8 +375,8 @@ def _task(
         last=last,
         duration=task.duration,
         complete=task.complete,
-        color=task.color,
-        status_color=status_color(task.color, phase),
+        color=color,
+        status_color=status,
         status=gan.value(task, columns.STATUS),
         phase=str(phase or ""),
         assignee=assignee_of(gan, task) or gan.value(task, columns.ASSIGNEE),
@@ -364,6 +387,10 @@ def _task(
         kind=_kind(gan.value(task, columns.TYPE)) if gan.key_of(task) else "",
         type_name=gan.value(task, columns.TYPE),
     )
+
+
+# the phase of a task without a Jira issue, from its status by dates and % complete (the To do filter uses it)
+_PROGRESS_PHASES = {BarStatus.DONE: Phase.READY, BarStatus.IN_PROGRESS: Phase.IN_PROGRESS, BarStatus.TO_DO: Phase.TO_DO}
 
 
 # Jira type names in any language (the Type column holds the name, as Jira gives it); any other type is a task
