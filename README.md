@@ -110,8 +110,9 @@ flowchart LR
 
 ## Installation
 
-You need [uv](https://docs.astral.sh/uv/), [GanttProject](https://www.ganttproject.biz/) 3.3, a Jira Data Center
-reachable from your machine and a Jira Personal Access Token.
+You need [uv](https://docs.astral.sh/uv/), [GanttProject](https://www.ganttproject.biz/) 3.3, a Jira Server or Data
+Center 8.14 or later reachable from your machine (see [Jira compatibility](#jira-compatibility)) and a Jira Personal
+Access Token.
 
 ```bash
 uv sync
@@ -134,6 +135,36 @@ uv run jira-by-ganttproject view                       # every stream in the bro
 ```
 
 `jira-gantt` is a shorter name for the same command.
+
+## Jira compatibility
+
+The tool talks to Jira through the REST API v2 with a Personal Access Token, so it needs **Jira Server or Data
+Center 8.14 or later** (the first version with personal access tokens).
+
+| Jira | Status |
+|---|---|
+| Server 8.17 | **used in production**: stream creation, pull and push |
+| Server and Data Center 8.14 – 9.12 | expected to work (same API), not tried yet |
+| Data Center 10.x and 11.x | expected to work (the REST API v2 calls used are still there), not tried yet |
+| Jira Cloud | **not supported**: different authentication, users by account id, epics as parent instead of Epic Link |
+
+The **Target start** and **Target end** fields come with Advanced Roadmaps (included in Data Center since 8.15, a
+separate app on Server). Without them the push writes the other fields: due date, Start Date, estimates, assignee and
+epic.
+
+## Feedback welcome
+
+Have you tried it? Tell us how it went, especially on a Jira version not yet in the table above, or with a workflow,
+language or setup different from ours. **[Open an issue](https://github.com/RobertoFoglia/Jira-by-GanttProject/issues)**
+with:
+
+- your Jira version and deployment (Server or Data Center: shown at the bottom of every Jira page, or in
+  `/rest/api/2/serverInfo`);
+- your operating system and GanttProject version;
+- what worked, what did not, and the message you got (never paste your token, and leave out real issue data you
+  cannot share).
+
+Ideas, questions and "it worked for me" are just as welcome as bug reports.
 
 ## Documentation
 
